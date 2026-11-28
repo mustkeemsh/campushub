@@ -1,5 +1,6 @@
 import os
 from flask import Flask, jsonify, request
+from werkzeug.middleware.proxy_fix import ProxyFix
 from config import Config
 from routes.views import views_bp
 from routes.api_faqs import faqs_bp
@@ -15,6 +16,9 @@ def create_app():
 
     # Ensure secret key is set
     app.secret_key = Config.SECRET_KEY
+
+    # Respect X-Forwarded-* headers (e.g. HTTPS behind Vercel edge proxy)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 
     # Register application blueprints
     app.register_blueprint(views_bp)

@@ -711,6 +711,11 @@ const CollegeHubAuth = (function () {
 
     // Standard redirect to Google OAuth login flow (accounts.google.com)
     const role = window.activeRole || getModalRole() || 'student';
+    try { sessionStorage.setItem('collegehub_oauth_role', role); } catch (e) {}
+    if (window.CollegeHubSupabaseAuth && typeof window.CollegeHubSupabaseAuth.signInWithGoogle === 'function') {
+      window.CollegeHubSupabaseAuth.signInWithGoogle(role);
+      return;
+    }
     window.location.href = `/api/auth/google/login?role=${encodeURIComponent(role)}`;
   }
 
@@ -922,6 +927,14 @@ const CollegeHubAuth = (function () {
   }
 
   function init() {
+    // Handle fallback OAuth hash tokens if Supabase redirected to site root instead of /api/auth/google/callback
+    const hash = window.location.hash || '';
+    const pathname = window.location.pathname || '';
+    if (hash.includes('access_token=') && !hash.includes('type=recovery') && !pathname.includes('/reset-password') && !pathname.includes('/api/auth/google/callback')) {
+      window.location.replace('/api/auth/google/callback' + hash);
+      return;
+    }
+
     updateDOM();
     if (isLoggedIn()) {
       fetchProfile();

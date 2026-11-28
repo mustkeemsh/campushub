@@ -695,6 +695,21 @@ def google_login():
     }), 200
 
 
+def _create_stateless_supabase_client():
+    """Create an isolated per-request Supabase client so OAuth flows never mutate db.supabase_client."""
+    if not db.use_live_supabase or not getattr(Config, 'SUPABASE_URL', ''):
+        return None
+    key = getattr(Config, 'SUPABASE_PUBLISHABLE_KEY', '') or getattr(Config, 'SUPABASE_KEY', '')
+    if not key:
+        return None
+    try:
+        from supabase import create_client
+        return create_client(Config.SUPABASE_URL, key)
+    except Exception as e:
+        print(f"[SUPABASE AUTH CLIENT ERROR] {e}")
+        return None
+
+
 @auth_bp.route('/api/auth/google/login')
 @auth_bp.route('/auth/google')
 def google_oauth_login():
@@ -703,6 +718,8 @@ def google_oauth_login():
     Like other websites, clicking Sign in with Google navigates directly to Google accounts.
     """
     role = request.args.get('role', 'student').strip().lower()
+    if role not in ('student', 'parent'):
+        role = 'student'
     session['oauth_role'] = role
 
     callback_url = request.host_url.rstrip('/') + '/api/auth/google/callback'
@@ -724,19 +741,36 @@ def google_oauth_login():
     # 2. Live Supabase Google OAuth provider (if Supabase is connected)
     if db.use_live_supabase and getattr(db, 'supabase_client', None):
         try:
-            res = db.supabase_client.auth.sign_in_with_oauth({
+            auth_client = _create_stateless_supabase_client() or db.supabase_client
+            res = auth_client.auth.sign_in_with_oauth({
                 'provider': 'google',
                 'options': {
-                    'redirect_to': callback_url
+                    'redirect_to': callback_url,
+                    'query_params': {
+                        'access_type': 'offline',
+                        'prompt': 'select_account'
+                    }
                 }
             })
+            # Persist server-generated PKCE code_verifier in signed Flask session cookie
+            # so stateless serverless invocations (e.g. Vercel) can exchange the code later.
+            try:
+                storage = getattr(auth_client.auth, '_storage', None)
+                storage_key = getattr(auth_client.auth, '_storage_key', 'supabase.auth.token')
+                if storage:
+                    verifier = storage.get_item(f"{storage_key}-code-verifier")
+                    if verifier:
+                        session['sb_code_verifier'] = verifier
+            except Exception:
+                pass
+
             if hasattr(res, 'url') and res.url:
                 return redirect(res.url)
         except Exception as e:
             print(f"[GOOGLE AUTH] Supabase sign_in_with_oauth error: {e}")
+            return redirect(f"/login?error={quote('Unable to connect to Google Sign-In via Supabase. Please try again.')}")
 
-    # 3. Direct Google Accounts landing with service redirect
-    # Navigates the user directly to Google Account Chooser
+    # 3. Direct Google Accounts landing fallback when neither direct OAuth nor Supabase is configured
     login_hint = request.args.get('login_hint', '')
     google_url = f"https://accounts.google.com/AccountChooser?service=lso&continue={quote(callback_url)}"
     if login_hint:
@@ -753,8 +787,10 @@ def google_oauth_callback():
     initializes session, synchronizes localStorage, and redirects to /profile.
     """
     code = request.args.get('code')
-    error = request.args.get('error')
+    error = request.args.get('error') or request.args.get('error_description')
     role = session.get('oauth_role') or request.args.get('state') or 'student'
+    if role not in ('student', 'parent'):
+        role = 'student'
 
     if error:
         return redirect(f"/login?error={quote(error)}")
@@ -769,7 +805,7 @@ def google_oauth_callback():
         try:
             import urllib.request
             import json as pyjson
-            
+
             token_url = "https://oauth2.googleapis.com/token"
             data = urlencode({
                 'code': code,
@@ -799,9 +835,14 @@ def google_oauth_callback():
             print(f"[GOOGLE TOKEN EXCHANGE ERROR] {e}")
 
     # Attempt Supabase token exchange if Supabase returned code
+    code_verifier = session.pop('sb_code_verifier', None)
     if not user_info and code and db.use_live_supabase and getattr(db, 'supabase_client', None):
         try:
-            res = db.supabase_client.auth.exchange_code_for_session({"auth_code": code})
+            auth_client = _create_stateless_supabase_client() or db.supabase_client
+            exchange_params = {"auth_code": code}
+            if code_verifier:
+                exchange_params["code_verifier"] = code_verifier
+            res = auth_client.auth.exchange_code_for_session(exchange_params)
             if res and hasattr(res, 'user') and res.user:
                 sb_user = res.user
                 email = getattr(sb_user, 'email', '') or (sb_user.user_metadata.get('email') if hasattr(sb_user, 'user_metadata') else '')
@@ -865,6 +906,7 @@ def google_oauth_callback():
                   localStorage.setItem('collegehub_user', JSON.stringify(user));
                   localStorage.setItem('collegehub_logged_in', 'true');
                   localStorage.removeItem('collegehub_demo_cleared');
+                  sessionStorage.removeItem('collegehub_oauth_role');
                 } catch(e) {}
                 setTimeout(function() {
                   window.location.href = '/profile';
@@ -874,7 +916,7 @@ def google_oauth_callback():
             </html>
         """, user=user_info, user_json=user_json)
 
-    # Fallback client-side handler for Supabase URL hash tokens (#access_token=...)
+    # Client-side handler for Supabase URL hash tokens (#access_token=...) or browser PKCE (?code=...)
     return render_template_string("""
         <!DOCTYPE html>
         <html lang="en">
@@ -899,38 +941,99 @@ def google_oauth_callback():
               border-radius: 20px;
               padding: 36px 40px;
             }
+            .spin {
+              width: 32px;
+              height: 32px;
+              border: 3px solid rgba(79, 209, 197, 0.2);
+              border-top-color: #4fd1c5;
+              border-radius: 50%;
+              animation: spin 0.8s linear infinite;
+              margin: 0 auto 16px;
+            }
+            @keyframes spin { to { transform: rotate(360deg); } }
           </style>
+          <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
         </head>
         <body>
           <div class="box">
+            <div class="spin"></div>
             <h2 style="font-size: 18px; margin: 0 0 8px; color: #ffffff;">Finalizing Google Sign-In</h2>
             <p style="font-size: 13px; color: #94a3b8; margin: 0;">Connecting your Google account...</p>
           </div>
           <script>
             (async function() {
               const hash = window.location.hash.substring(1);
-              const params = new URLSearchParams(hash);
-              const accessToken = params.get('access_token');
+              const hashParams = new URLSearchParams(hash);
+              const queryParams = new URLSearchParams(window.location.search);
+
+              const hashError = hashParams.get('error_description') || hashParams.get('error');
+              if (hashError) {
+                window.location.href = '/login?error=' + encodeURIComponent(hashError);
+                return;
+              }
+
+              let savedRole = {{ role_json|safe }} || 'student';
+              try {
+                const sr = sessionStorage.getItem('collegehub_oauth_role');
+                if (sr === 'student' || sr === 'parent') savedRole = sr;
+              } catch(e) {}
+
+              let accessToken = hashParams.get('access_token');
+              const authCode = queryParams.get('code');
+
+              // Browser-initiated PKCE flow fallback when ?code= is present
+              if (!accessToken && authCode && window.supabase && typeof window.supabase.createClient === 'function') {
+                try {
+                  const cfgResp = await fetch('/api/auth/config');
+                  if (cfgResp.ok) {
+                    const cfg = await cfgResp.json();
+                    if (cfg.supabase_url && cfg.supabase_publishable_key) {
+                      const sb = window.supabase.createClient(cfg.supabase_url, cfg.supabase_publishable_key, {
+                        auth: {
+                          persistSession: true,
+                          detectSessionInUrl: false,
+                          storageKey: 'collegehub-supabase-auth'
+                        }
+                      });
+                      const { data, error } = await sb.auth.exchangeCodeForSession(authCode);
+                      if (!error && data && data.session && data.session.access_token) {
+                        accessToken = data.session.access_token;
+                      }
+                    }
+                  }
+                } catch(e) {}
+              }
+
               if (accessToken) {
                 try {
                   const resp = await fetch('/api/auth/google/verify-token', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ access_token: accessToken })
+                    body: JSON.stringify({ access_token: accessToken, role: savedRole })
                   });
                   const data = await resp.json();
-                  if (data.status === 'success' && data.user) {
+                  if (resp.ok && data.status === 'success' && data.user) {
                     localStorage.setItem('collegehub_user', JSON.stringify(data.user));
                     localStorage.setItem('collegehub_logged_in', 'true');
+                    localStorage.removeItem('collegehub_demo_cleared');
+                    try { sessionStorage.removeItem('collegehub_oauth_role'); } catch(e) {}
+                    window.location.href = '/profile';
+                    return;
                   }
-                } catch(e) {}
+                  window.location.href = '/login?error=' + encodeURIComponent(data.message || 'Google authentication failed.');
+                  return;
+                } catch(e) {
+                  window.location.href = '/login?error=' + encodeURIComponent('Network error verifying Google sign-in.');
+                  return;
+                }
               }
-              window.location.href = '/profile';
+
+              window.location.href = '/login?error=' + encodeURIComponent('Google sign-in did not return an active session. Please try again.');
             })();
           </script>
         </body>
         </html>
-    """)
+    """, role_json=f'"{role}"')
 
 
 @auth_bp.route('/api/auth/google/verify-token', methods=['POST'])
@@ -938,14 +1041,17 @@ def google_verify_token():
     """Verify Google / Supabase access token and initialize user session."""
     data = request.get_json(silent=True) or {}
     access_token = data.get('access_token', '').strip()
-    role = data.get('role', 'student').strip().lower()
+    role = (data.get('role') or session.get('oauth_role') or 'student').strip().lower()
+    if role not in ('student', 'parent'):
+        role = 'student'
 
     if not access_token:
         return jsonify({"status": "error", "message": "Access token required."}), 400
 
     if db.use_live_supabase and getattr(db, 'supabase_client', None):
         try:
-            res = db.supabase_client.auth.get_user(access_token)
+            auth_client = _create_stateless_supabase_client() or db.supabase_client
+            res = auth_client.auth.get_user(access_token)
             if res and hasattr(res, 'user') and res.user:
                 sb_user = res.user
                 email = getattr(sb_user, 'email', '')

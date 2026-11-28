@@ -1487,6 +1487,51 @@ class TestCollegeHub(unittest.TestCase):
             self.assertEqual(r.get('record', {}).get('admission_route'), 'BTECH_DSY')
             self.assertEqual(r.get('record', {}).get('academic_year'), '2026-2027')
 
+    def test_28_google_oauth_proxy_pkce_and_callback(self):
+        """Verify Vercel HTTPS ProxyFix, stateless PKCE verifier storage, and OAuth callback handling."""
+        from urllib.parse import unquote
+
+        # 1. ProxyFix produces HTTPS callback URL behind Vercel reverse proxy headers
+        res_proxy = self.client.get('/api/auth/google/login?role=parent', headers={
+            'X-Forwarded-Proto': 'https',
+            'X-Forwarded-Host': 'campushub-seven-rho.vercel.app'
+        })
+        self.assertEqual(res_proxy.status_code, 302)
+        location = res_proxy.headers.get('Location', '')
+        self.assertIn('https://campushub-seven-rho.vercel.app/api/auth/google/callback', unquote(location))
+
+        # 2. When Supabase client is active, stateless PKCE code_verifier & role are saved in signed Flask session
+        if getattr(db, 'supabase_client', None):
+            orig_flag = db.use_live_supabase
+            try:
+                db.use_live_supabase = True
+                res_sb = self.client.get('/api/auth/google/login?role=parent', headers={
+                    'X-Forwarded-Proto': 'https',
+                    'X-Forwarded-Host': 'campushub-seven-rho.vercel.app'
+                })
+                self.assertEqual(res_sb.status_code, 302)
+                sb_loc = res_sb.headers.get('Location', '')
+                self.assertIn('supabase.co/auth/v1/authorize', sb_loc)
+                self.assertIn('https://campushub-seven-rho.vercel.app/api/auth/google/callback', unquote(sb_loc))
+                with self.client.session_transaction() as sess:
+                    self.assertEqual(sess.get('oauth_role'), 'parent')
+                    self.assertTrue(sess.get('sb_code_verifier'))
+            finally:
+                db.use_live_supabase = orig_flag
+
+        # 3. Callback handles error_description query parameter cleanly
+        res_err_desc = self.client.get('/api/auth/google/callback?error_description=Provider+disabled')
+        self.assertEqual(res_err_desc.status_code, 302)
+        self.assertIn('/login?error=Provider%20disabled', res_err_desc.headers.get('Location', ''))
+
+        # 4. Callback client-side handler checks hash errors, browser PKCE codes, and invalid tokens safely
+        res_cb = self.client.get('/api/auth/google/callback')
+        self.assertEqual(res_cb.status_code, 200)
+        cb_html = res_cb.data.decode('utf-8')
+        self.assertIn('exchangeCodeForSession', cb_html)
+        self.assertIn('hashError', cb_html)
+        self.assertIn('/api/auth/google/verify-token', cb_html)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -21,20 +21,28 @@ class VercelPathMiddleware:
         self.wsgi_app = wsgi_app
 
     def __call__(self, environ, start_response):
-        matched_path = (
-            environ.get('HTTP_X_MATCHED_PATH') or
-            environ.get('REQUEST_URI') or
-            environ.get('HTTP_X_FORWARDED_URI') or
-            ''
+        candidates = (
+            environ.get('HTTP_X_FORWARDED_URI'),
+            environ.get('REQUEST_URI'),
+            environ.get('HTTP_X_VERCEL_ORIGINAL_PATH'),
+            environ.get('HTTP_X_MATCHED_PATH'),
         )
-        if matched_path:
-            clean_path = matched_path.split('?')[0]
+        restored = False
+        for raw_path in candidates:
+            if not raw_path:
+                continue
+            clean_path = raw_path.split('?')[0]
             if clean_path and clean_path not in ('/api/index', '/api/index.py'):
                 environ['PATH_INFO'] = clean_path
-        elif environ.get('PATH_INFO', '') in ('/api/index', '/api/index.py'):
-            environ['PATH_INFO'] = '/'
-        elif environ.get('PATH_INFO', '').startswith('/api/index/'):
-            environ['PATH_INFO'] = environ['PATH_INFO'][len('/api/index'):] or '/'
+                restored = True
+                break
+
+        if not restored:
+            path_info = environ.get('PATH_INFO', '')
+            if path_info in ('/api/index', '/api/index.py'):
+                environ['PATH_INFO'] = '/'
+            elif path_info.startswith('/api/index/'):
+                environ['PATH_INFO'] = path_info[len('/api/index'):] or '/'
 
         return self.wsgi_app(environ, start_response)
 

@@ -29,23 +29,9 @@
     resendCooldownSeconds: 60
   };
 
-  /**
-   * Initialize Supabase client
-   */
-  async function initSupabase() {
-    try {
-      // Try to load public config from server
-      const cfgResp = await fetch('/api/auth/config').catch(() => null);
-      if (cfgResp && cfgResp.ok) {
-        const cfg = await cfgResp.json();
-        if (cfg.supabase_url) SUPABASE_URL = cfg.supabase_url;
-        if (cfg.supabase_publishable_key) SUPABASE_ANON_KEY = cfg.supabase_publishable_key;
-      }
-    } catch (e) {
-      // Silent fallback
-    }
+  let initPromise = null;
 
-    // Initialize Supabase JS Client if library is loaded
+  function _createClientInstance() {
     if (window.supabase && typeof window.supabase.createClient === 'function') {
       try {
         supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -73,6 +59,38 @@
         console.warn('Supabase JS client init notice:', err?.message || err);
       }
     }
+  }
+
+  /**
+   * Initialize Supabase client
+   */
+  function initSupabase() {
+    if (!supabaseClient) {
+      _createClientInstance();
+    }
+    if (initPromise) return initPromise;
+
+    initPromise = (async () => {
+      const prevUrl = SUPABASE_URL;
+      const prevKey = SUPABASE_ANON_KEY;
+      try {
+        // Try to load public config from server
+        const cfgResp = await fetch('/api/auth/config').catch(() => null);
+        if (cfgResp && cfgResp.ok) {
+          const cfg = await cfgResp.json();
+          if (cfg.supabase_url) SUPABASE_URL = cfg.supabase_url;
+          if (cfg.supabase_publishable_key) SUPABASE_ANON_KEY = cfg.supabase_publishable_key;
+        }
+      } catch (e) {
+        // Silent fallback
+      }
+
+      if (!supabaseClient || SUPABASE_URL !== prevUrl || SUPABASE_ANON_KEY !== prevKey) {
+        _createClientInstance();
+      }
+    })();
+
+    return initPromise;
   }
 
   /**
@@ -280,8 +298,17 @@
    * Never asks for or stores user's Google password.
    */
   async function signInWithGoogle(role) {
-    const chosenRole = role || 'student';
+    const chosenRole = (role === 'parent') ? 'parent' : 'student';
     const callbackUrl = window.location.origin + '/api/auth/google/callback';
+
+    try {
+      sessionStorage.setItem('collegehub_oauth_role', chosenRole);
+    } catch (e) {}
+
+    // Ensure Supabase config & client finish initializing before checking provider/OAuth
+    try {
+      await initSupabase();
+    } catch (e) {}
 
     // Check if Google provider is enabled in Supabase
     const isGoogleEnabled = await checkGoogleProviderStatus();
@@ -292,7 +319,7 @@
 
     if (supabaseClient && isSupabaseReady) {
       try {
-        const { error } = await supabaseClient.auth.signInWithOAuth({
+        const { data, error } = await supabaseClient.auth.signInWithOAuth({
           provider: 'google',
           options: {
             redirectTo: callbackUrl,
@@ -310,10 +337,12 @@
           }
           throw error;
         }
-        return { status: 'redirecting' };
+        if (data && data.url) {
+          return { status: 'redirecting', url: data.url };
+        }
       } catch (err) {
-        console.warn('Supabase OAuth redirect error, falling back to server route:', err.message);
-        if (err.message && (err.message.toLowerCase().includes('not enabled') || err.message.toLowerCase().includes('unsupported provider'))) {
+        console.warn('Supabase OAuth redirect error, falling back to server route:', err?.message || err);
+        if (err?.message && (err.message.toLowerCase().includes('not enabled') || err.message.toLowerCase().includes('unsupported provider'))) {
           showGoogleProviderSetupModal();
           return { status: 'provider_disabled' };
         }

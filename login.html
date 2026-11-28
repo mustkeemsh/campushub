@@ -363,6 +363,7 @@
     async function handleGoogleSignIn() {
       const btn = document.getElementById('google-sso-btn');
       if (btn) {
+        if (!btn.dataset.originalHtml) btn.dataset.originalHtml = btn.innerHTML;
         btn.disabled = true;
         btn.innerHTML = `<span class="material-symbols-outlined text-base animate-spin">progress_activity</span><span>Connecting to Google...</span>`;
       }
@@ -372,7 +373,7 @@
           if (res && res.status === 'provider_disabled') {
             if (btn) {
               btn.disabled = false;
-              btn.innerHTML = `<span>Sign in with Google</span>`;
+              btn.innerHTML = btn.dataset.originalHtml || `<span>Sign in with Google</span>`;
             }
             return;
           }
@@ -384,7 +385,7 @@
         showAlert('Unable to redirect to Google Sign-in. Please try again.', 'error');
         if (btn) {
           btn.disabled = false;
-          btn.innerHTML = `<span>Sign in with Google</span>`;
+          btn.innerHTML = btn.dataset.originalHtml || `<span>Sign in with Google</span>`;
         }
       }
     }
