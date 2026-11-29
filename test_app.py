@@ -1,8 +1,15 @@
 import json
+import os
 import unittest
 from app import create_app
 from database import db
 from config import Config
+
+# Prevent automated test suite from dispatching real external SMTP emails
+os.environ['SMTP_USER'] = ''
+os.environ['SMTP_PASSWORD'] = ''
+Config.SMTP_USER = ''
+Config.SMTP_PASSWORD = ''
 
 class TestCollegeHub(unittest.TestCase):
     def setUp(self):
@@ -1534,7 +1541,6 @@ class TestCollegeHub(unittest.TestCase):
 
     def test_29_email_notifications_and_important_date_reminders(self):
         """Test email notification subscriptions, latest updates broadcast, and important date reminders."""
-        import os
         from datetime import datetime, timedelta
 
         # 1. Public updates and important dates endpoint
