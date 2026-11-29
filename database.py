@@ -3,7 +3,7 @@ import io
 import csv
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from werkzeug.security import generate_password_hash, check_password_hash
 from config import Config
 
@@ -249,9 +249,14 @@ class Database:
         self._local_audit_logs = []
         self._local_import_batches = []
         self._local_cutoffs = []
+        self._local_notification_prefs = {}
+        self._local_important_dates = []
+        self._local_latest_updates = []
+        self._local_email_logs = []
         self._seed_local_faqs()
         self._seed_relational_tables()
         self._seed_local_cutoffs()
+        self._seed_notification_data()
 
     def _seed_local_faqs(self):
         seed_items = [
@@ -3184,6 +3189,371 @@ class Database:
 
         return target
 
+    # =========================================================================
+    # Email Notifications, Latest Updates & Important Dates Persistence
+    # =========================================================================
+
+    def _seed_notification_data(self):
+        """Seed initial upcoming important dates and latest admissions updates."""
+        today = datetime.utcnow().date()
+        now_iso = datetime.utcnow().isoformat() + "Z"
+
+        self._local_important_dates = [
+            {
+                "id": "date-cap-choice-lock",
+                "title": "CAP Round Option Form & Choice Locking Deadline",
+                "due_date": (today + timedelta(days=2)).isoformat(),
+                "category": "cap_round",
+                "description": "Finalize and confirm your preferred engineering college and branch option form before the CET Cell locking window closes.",
+                "action_url": "/recommendations",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+            {
+                "id": "date-doc-verification",
+                "title": "E-Scrutiny & Document Verification Window Closes",
+                "due_date": (today + timedelta(days=5)).isoformat(),
+                "category": "verification",
+                "description": "Ensure all original marksheets, domicile, non-creamy layer, and caste/EWS validity certificates are verified at the FC/SC center.",
+                "action_url": "/profile",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+            {
+                "id": "date-seat-reporting",
+                "title": "Institute Seat Acceptance & Fee Reporting",
+                "due_date": (today + timedelta(days=10)).isoformat(),
+                "category": "reporting",
+                "description": "Complete seat acceptance fee payment on the CET portal and report to your allotted engineering institute with original documents.",
+                "action_url": "/profile",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+            {
+                "id": "date-scholarship-mahadbt",
+                "title": "MahaDBT EBC / OBC / SC Post-Matric Scholarship Deadline",
+                "due_date": (today + timedelta(days=18)).isoformat(),
+                "category": "scholarship",
+                "description": "Submit your state scholarship and Rajarshi Chhatrapati Shahu Maharaj Tuition Fee Waiver application on MahaDBT.",
+                "action_url": "/faqs?category=fees",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        ]
+
+        self._local_latest_updates = [
+            {
+                "id": "upd-dsy-2026-cutoffs",
+                "title": "2026-27 Direct Second Year (DSY) CAP Cutoff Matrix Updated",
+                "category": "cutoffs",
+                "summary": "Official CAP Round 1 & Round 2 diploma-to-degree cutoffs for 370+ Maharashtra engineering colleges are now live in the College Predictor with merit rank sorting.",
+                "action_url": "/recommendations",
+                "emailed_at": None,
+                "recipients_count": 0,
+                "created_at": now_iso,
+            },
+            {
+                "id": "upd-ai-advisor-live",
+                "title": "CollegeHub AI Admissions Advisor Updated with Intake & Fee Insights",
+                "category": "admissions",
+                "summary": "Ask instant questions about branch intake, TFWS/EWS eligibility, hostel fees, and historical CET percentiles across Maharashtra institutions.",
+                "action_url": "/faqs",
+                "emailed_at": None,
+                "recipients_count": 0,
+                "created_at": now_iso,
+            },
+        ]
+
+    def _default_notification_prefs(self, email, full_name=""):
+        clean_email = (email or "").strip().lower()
+        return {
+            "email": clean_email,
+            "full_name": (full_name or clean_email.split("@")[0].replace(".", " ").title()) if clean_email else "Student Applicant",
+            "email_updates_enabled": True,
+            "deadline_reminders_enabled": True,
+            "counselor_reminders_enabled": True,
+            "weekly_digest_enabled": False,
+            "reminder_days_before": 3,
+            "updated_at": datetime.utcnow().isoformat() + "Z",
+        }
+
+    def get_notification_preferences(self, email):
+        clean_email = (email or "").strip().lower()
+        if not clean_email:
+            return None
+
+        if self.use_live_supabase:
+            try:
+                res = self.supabase_client.table("notification_preferences").select("*").eq("email", clean_email).limit(1).execute()
+                if res.data:
+                    return res.data[0]
+            except Exception as e:
+                print(f"Supabase notification_preferences read warning: {e}")
+
+        if clean_email in self._local_notification_prefs:
+            return dict(self._local_notification_prefs[clean_email])
+        return self._default_notification_prefs(clean_email)
+
+    def upsert_notification_preferences(self, email, payload):
+        clean_email = (email or "").strip().lower()
+        if not clean_email or "@" not in clean_email:
+            return None
+
+        existing = self.get_notification_preferences(clean_email) or self._default_notification_prefs(clean_email)
+        now_iso = datetime.utcnow().isoformat() + "Z"
+
+        try:
+            lead_days = int(payload.get("reminder_days_before", existing.get("reminder_days_before", 3)))
+        except (TypeError, ValueError):
+            lead_days = 3
+        lead_days = max(1, min(lead_days, 30))
+
+        record = {
+            "email": clean_email,
+            "full_name": (payload.get("full_name") or existing.get("full_name") or "Student Applicant").strip(),
+            "email_updates_enabled": bool(payload.get("email_updates_enabled", existing.get("email_updates_enabled", True))),
+            "deadline_reminders_enabled": bool(payload.get("deadline_reminders_enabled", existing.get("deadline_reminders_enabled", True))),
+            "counselor_reminders_enabled": bool(payload.get("counselor_reminders_enabled", existing.get("counselor_reminders_enabled", True))),
+            "weekly_digest_enabled": bool(payload.get("weekly_digest_enabled", existing.get("weekly_digest_enabled", False))),
+            "reminder_days_before": lead_days,
+            "updated_at": now_iso,
+        }
+
+        if self.use_live_supabase:
+            try:
+                res = self.supabase_client.table("notification_preferences").upsert(record, on_conflict="email").execute()
+                if res.data:
+                    record = res.data[0]
+            except Exception as e:
+                print(f"Supabase notification_preferences upsert warning: {e}")
+
+        self._local_notification_prefs[clean_email] = dict(record)
+        return record
+
+    def ensure_notification_subscription(self, email, full_name=""):
+        """Ensure an email has a notification preferences row without overwriting existing choices."""
+        clean_email = (email or "").strip().lower()
+        if not clean_email or "@" not in clean_email:
+            return None
+        if self.use_live_supabase:
+            try:
+                res = self.supabase_client.table("notification_preferences").select("*").eq("email", clean_email).limit(1).execute()
+                if res.data:
+                    return res.data[0]
+            except Exception:
+                pass
+        if clean_email in self._local_notification_prefs:
+            return dict(self._local_notification_prefs[clean_email])
+        return self.upsert_notification_preferences(clean_email, {"full_name": full_name})
+
+    def list_notification_subscribers(self):
+        if self.use_live_supabase:
+            try:
+                res = self.supabase_client.table("notification_preferences").select("*").order("updated_at", desc=True).execute()
+                if res.data is not None:
+                    return res.data
+            except Exception as e:
+                print(f"Supabase subscribers list warning: {e}")
+
+        return sorted(self._local_notification_prefs.values(), key=lambda x: x.get("updated_at", ""), reverse=True)
+
+    def list_important_dates(self, active_only=True):
+        rows = None
+        if self.use_live_supabase:
+            try:
+                q = self.supabase_client.table("important_dates").select("*")
+                if active_only:
+                    q = q.eq("is_active", True)
+                res = q.order("due_date", desc=False).execute()
+                if res.data is not None and len(res.data) > 0:
+                    rows = res.data
+                elif res.data is not None and len(res.data) == 0:
+                    # Seed initial dates into live Supabase on first query
+                    try:
+                        self.supabase_client.table("important_dates").upsert(self._local_important_dates, on_conflict="id").execute()
+                    except Exception:
+                        pass
+            except Exception as e:
+                print(f"Supabase important_dates list warning: {e}")
+
+        if rows is None:
+            rows = [dict(d) for d in self._local_important_dates if (not active_only or d.get("is_active", True))]
+
+        today = datetime.utcnow().date()
+        enriched = []
+        for item in rows:
+            copy = dict(item)
+            try:
+                due_dt = datetime.strptime(str(copy.get("due_date", ""))[:10], "%Y-%m-%d").date()
+                copy["days_remaining"] = (due_dt - today).days
+            except Exception:
+                copy["days_remaining"] = None
+            enriched.append(copy)
+
+        enriched.sort(key=lambda x: str(x.get("due_date", "9999-12-31")))
+        return enriched
+
+    def add_important_date(self, title, due_date, category="cap_round", description="", action_url="/profile"):
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        date_id = f"date-{uuid.uuid4().hex[:10]}"
+        record = {
+            "id": date_id,
+            "title": (title or "").strip(),
+            "due_date": (due_date or "").strip()[:10],
+            "category": (category or "cap_round").strip().lower(),
+            "description": (description or "").strip(),
+            "action_url": (action_url or "/profile").strip(),
+            "is_active": True,
+            "created_at": now_iso,
+        }
+        if self.use_live_supabase:
+            try:
+                res = self.supabase_client.table("important_dates").insert(record).execute()
+                if res.data:
+                    record = res.data[0]
+            except Exception as e:
+                print(f"Supabase important_dates insert warning: {e}")
+
+        self._local_important_dates.append(dict(record))
+        return record
+
+    def delete_important_date(self, date_id):
+        deleted = False
+        if self.use_live_supabase:
+            try:
+                res = self.supabase_client.table("important_dates").delete().eq("id", date_id).execute()
+                if res.data:
+                    deleted = True
+            except Exception as e:
+                print(f"Supabase important_dates delete warning: {e}")
+
+        before = len(self._local_important_dates)
+        self._local_important_dates = [d for d in self._local_important_dates if d.get("id") != date_id]
+        if len(self._local_important_dates) < before:
+            deleted = True
+        return deleted
+
+    def list_latest_updates(self, limit=20):
+        rows = None
+        if self.use_live_supabase:
+            try:
+                res = self.supabase_client.table("latest_updates").select("*").order("created_at", desc=True).limit(limit).execute()
+                if res.data is not None and len(res.data) > 0:
+                    rows = res.data
+                elif res.data is not None and len(res.data) == 0:
+                    try:
+                        self.supabase_client.table("latest_updates").upsert(self._local_latest_updates, on_conflict="id").execute()
+                    except Exception:
+                        pass
+            except Exception as e:
+                print(f"Supabase latest_updates list warning: {e}")
+
+        if rows is None:
+            rows = sorted(self._local_latest_updates, key=lambda x: x.get("created_at", ""), reverse=True)[:limit]
+        return rows
+
+    def add_latest_update(self, title, category="admissions", summary="", action_url="/recommendations"):
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        record = {
+            "id": f"upd-{uuid.uuid4().hex[:10]}",
+            "title": (title or "").strip(),
+            "category": (category or "admissions").strip().lower(),
+            "summary": (summary or "").strip(),
+            "action_url": (action_url or "/recommendations").strip(),
+            "emailed_at": None,
+            "recipients_count": 0,
+            "created_at": now_iso,
+        }
+        if self.use_live_supabase:
+            try:
+                res = self.supabase_client.table("latest_updates").insert(record).execute()
+                if res.data:
+                    record = res.data[0]
+            except Exception as e:
+                print(f"Supabase latest_updates insert warning: {e}")
+
+        self._local_latest_updates.insert(0, dict(record))
+        return record
+
+    def mark_update_emailed(self, update_id, recipients_count):
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        if self.use_live_supabase:
+            try:
+                self.supabase_client.table("latest_updates").update({
+                    "emailed_at": now_iso,
+                    "recipients_count": recipients_count,
+                }).eq("id", update_id).execute()
+            except Exception as e:
+                print(f"Supabase latest_updates update warning: {e}")
+
+        for u in self._local_latest_updates:
+            if u.get("id") == update_id:
+                u["emailed_at"] = now_iso
+                u["recipients_count"] = recipients_count
+
+    def log_email_dispatch(self, recipient_email, subject, notification_type, reference_id=None, status="queued_preview", detail=""):
+        now_iso = datetime.utcnow().isoformat() + "Z"
+        record = {
+            "id": f"mail-{uuid.uuid4().hex[:10]}",
+            "recipient_email": (recipient_email or "").strip().lower(),
+            "subject": (subject or "")[:250],
+            "notification_type": notification_type,
+            "reference_id": reference_id,
+            "status": status,
+            "detail": (detail or "")[:500],
+            "created_at": now_iso,
+        }
+        if self.use_live_supabase:
+            try:
+                self.supabase_client.table("email_dispatch_logs").insert(record).execute()
+            except Exception as e:
+                print(f"Supabase email_dispatch_logs insert warning: {e}")
+
+        self._local_email_logs.insert(0, dict(record))
+        return record
+
+    def has_dispatch_log(self, recipient_email, notification_type, reference_id):
+        clean_email = (recipient_email or "").strip().lower()
+        if self.use_live_supabase:
+            try:
+                res = (
+                    self.supabase_client.table("email_dispatch_logs")
+                    .select("id")
+                    .eq("recipient_email", clean_email)
+                    .eq("notification_type", notification_type)
+                    .eq("reference_id", reference_id)
+                    .limit(1)
+                    .execute()
+                )
+                if res.data:
+                    return True
+            except Exception as e:
+                print(f"Supabase email_dispatch_logs check warning: {e}")
+
+        return any(
+            l.get("recipient_email") == clean_email
+            and l.get("notification_type") == notification_type
+            and l.get("reference_id") == reference_id
+            for l in self._local_email_logs
+        )
+
+    def list_email_dispatch_logs(self, recipient_email=None, limit=50):
+        clean_email = (recipient_email or "").strip().lower() if recipient_email else None
+        if self.use_live_supabase:
+            try:
+                q = self.supabase_client.table("email_dispatch_logs").select("*")
+                if clean_email:
+                    q = q.eq("recipient_email", clean_email)
+                res = q.order("created_at", desc=True).limit(limit).execute()
+                if res.data is not None:
+                    return res.data
+            except Exception as e:
+                print(f"Supabase email_dispatch_logs list warning: {e}")
+
+        logs = self._local_email_logs
+        if clean_email:
+            logs = [l for l in logs if l.get("recipient_email") == clean_email]
+        return logs[:limit]
 
 
 # Global Database Singleton

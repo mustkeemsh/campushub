@@ -1532,6 +1532,111 @@ class TestCollegeHub(unittest.TestCase):
         self.assertIn('hashError', cb_html)
         self.assertIn('/api/auth/google/verify-token', cb_html)
 
+    def test_29_email_notifications_and_important_date_reminders(self):
+        """Test email notification subscriptions, latest updates broadcast, and important date reminders."""
+        import os
+        from datetime import datetime, timedelta
+
+        # 1. Public updates and important dates endpoint
+        res_pub = self.client.get('/api/notifications/updates')
+        self.assertEqual(res_pub.status_code, 200)
+        pub_data = json.loads(res_pub.data)
+        self.assertEqual(pub_data['status'], 'success')
+        self.assertGreater(len(pub_data['important_dates']), 0)
+        self.assertGreater(len(pub_data['updates']), 0)
+
+        # 2. Save user notification preferences
+        test_email = 'notify.student@example.com'
+        res_pref = self.client.post('/api/notifications/preferences', json={
+            'email': test_email,
+            'full_name': 'Notify Student',
+            'email_updates_enabled': True,
+            'deadline_reminders_enabled': True,
+            'counselor_reminders_enabled': True,
+            'weekly_digest_enabled': True,
+            'reminder_days_before': 5
+        })
+        self.assertEqual(res_pref.status_code, 200)
+        pref_data = json.loads(res_pref.data)
+        self.assertEqual(pref_data['preferences']['email'], test_email)
+        self.assertEqual(pref_data['preferences']['reminder_days_before'], 5)
+
+        res_get_pref = self.client.get(f'/api/notifications/preferences?email={test_email}')
+        self.assertEqual(res_get_pref.status_code, 200)
+        self.assertTrue(json.loads(res_get_pref.data)['preferences']['weekly_digest_enabled'])
+
+        # 3. Test email endpoint builds preview and logs dispatch
+        res_test_mail = self.client.post('/api/notifications/test-email', json={'email': test_email})
+        self.assertEqual(res_test_mail.status_code, 200)
+        test_mail_data = json.loads(res_test_mail.data)
+        self.assertEqual(test_mail_data['status'], 'success')
+        self.assertIn('Upcoming Important Dates', test_mail_data['preview']['text'])
+
+        # 4. Unauthenticated admin/cron notification calls rejected
+        self.assertEqual(self.client.get('/api/admin/notifications/overview').status_code, 401)
+        self.assertEqual(self.client.get('/api/notifications/cron/send-reminders').status_code, 401)
+
+        # 5. Admin creates an urgent important date (due tomorrow), publishes update, and triggers reminders
+        self.client.post('/api/admin/login', json={
+            'username': Config.ADMIN_USERNAME,
+            'password': Config.ADMIN_PASSWORD
+        })
+        tomorrow = (datetime.utcnow().date() + timedelta(days=1)).isoformat()
+        res_date = self.client.post('/api/admin/notifications/dates', json={
+            'title': 'Urgent CAP Choice Lock',
+            'due_date': tomorrow,
+            'category': 'cap_round',
+            'description': 'Lock preferences before 5:00 PM.'
+        })
+        self.assertEqual(res_date.status_code, 201)
+        created_date_id = json.loads(res_date.data)['data']['id']
+
+        res_upd = self.client.post('/api/admin/notifications/updates', json={
+            'title': 'CAP Round 2 Cutoffs Released',
+            'category': 'cutoffs',
+            'summary': 'Check updated engineering cutoffs on CollegeHub.',
+            'send_email': True
+        })
+        self.assertEqual(res_upd.status_code, 201)
+        upd_data = json.loads(res_upd.data)
+        self.assertGreaterEqual(upd_data['sent_count'] + upd_data['preview_count'], 1)
+
+        # Trigger due date reminders and confirm deduplication on second run
+        res_rem1 = self.client.post('/api/admin/notifications/send-reminders', json={})
+        self.assertEqual(res_rem1.status_code, 200)
+        rem1 = json.loads(res_rem1.data)
+        self.assertGreaterEqual(rem1['sent_count'] + rem1['preview_count'], 1)
+
+        res_rem2 = self.client.post('/api/admin/notifications/send-reminders', json={})
+        self.assertEqual(res_rem2.status_code, 200)
+        rem2 = json.loads(res_rem2.data)
+        self.assertEqual(rem2['sent_count'] + rem2['preview_count'], 0)
+        self.assertGreaterEqual(rem2['skipped_count'], 1)
+
+        # Clean up created date & test CRON_SECRET auth after admin logout
+        self.assertEqual(self.client.delete(f'/api/admin/notifications/dates/{created_date_id}').status_code, 200)
+        self.client.post('/api/admin/logout')
+
+        orig_cron = os.environ.get('CRON_SECRET')
+        try:
+            os.environ['CRON_SECRET'] = 'test-cron-secret-123'
+            res_cron_bad = self.client.get('/api/notifications/cron/send-reminders', headers={'Authorization': 'Bearer wrong'})
+            self.assertEqual(res_cron_bad.status_code, 401)
+            res_cron_ok = self.client.get('/api/notifications/cron/send-reminders', headers={'Authorization': 'Bearer test-cron-secret-123'})
+            self.assertEqual(res_cron_ok.status_code, 200)
+        finally:
+            if orig_cron is None:
+                os.environ.pop('CRON_SECRET', None)
+            else:
+                os.environ['CRON_SECRET'] = orig_cron
+
+        # 6. One-click unsubscribe turns off alerts
+        res_unsub = self.client.get(f'/api/notifications/unsubscribe?email={test_email}')
+        self.assertEqual(res_unsub.status_code, 200)
+        prefs_after = json.loads(self.client.get(f'/api/notifications/preferences?email={test_email}').data)['preferences']
+        self.assertFalse(prefs_after['email_updates_enabled'])
+        self.assertFalse(prefs_after['deadline_reminders_enabled'])
+
 
 if __name__ == '__main__':
     unittest.main()

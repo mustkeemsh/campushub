@@ -130,6 +130,11 @@
           <span>Approval Queue</span>
           <span class="ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300">Live</span>
         </button>
+        <button onclick="CollegeHubImport.switchAdminTab('notifications')" id="nav-btn-notifications" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors text-xs sm:text-sm font-semibold text-left w-full">
+          <span class="material-symbols-outlined text-[20px]">mark_email_unread</span>
+          <span>Email Alerts &amp; Dates</span>
+          <span class="ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">SMTP</span>
+        </button>
         <a href="recommendations.html" target="_blank" class="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors text-xs sm:text-sm font-semibold">
           <span class="material-symbols-outlined text-[20px]">auto_awesome</span>
           <span>College Predictor</span>
@@ -988,6 +993,128 @@
           <!-- Populated by JavaScript -->
         </div>
       </div> <!-- End tab-content-approvals -->
+
+      <!-- Main Tab 4: Email Updates & Important Date Reminders -->
+      <div id="tab-content-notifications" class="hidden space-y-6">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2 mb-1">
+              <span class="material-symbols-outlined text-secondary text-[20px]">mark_email_unread</span>
+              <span class="text-xs uppercase tracking-wider text-secondary font-bold">Student Outreach &amp; Alerts</span>
+            </div>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-on-surface tracking-tight">Email Updates &amp; Important Dates</h1>
+            <p class="text-xs sm:text-sm text-on-surface-variant mt-0.5">Broadcast latest admission announcements and trigger deadline reminders to subscribed students.</p>
+          </div>
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <span id="admin-smtp-badge" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-surface-container text-on-surface-variant text-xs font-bold border border-surface-container-high">
+              Checking SMTP...
+            </span>
+            <button type="button" onclick="CollegeHubImport.sendDueDateReminders()" id="btn-run-reminders" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-secondary hover:bg-secondary/90 text-on-secondary text-xs font-bold transition-all shadow-sm">
+              <span class="material-symbols-outlined text-base">notifications_active</span>
+              <span>Send Due Date Reminders Now</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Publish & Email Latest Update Form -->
+          <div class="bg-surface-container-lowest p-6 rounded-3xl border border-surface-container-high shadow-xs space-y-4">
+            <h2 class="text-base font-extrabold text-on-surface flex items-center gap-2">
+              <span class="material-symbols-outlined text-secondary">campaign</span>
+              <span>Publish Latest Update &amp; Notify Students</span>
+            </h2>
+            <div class="space-y-3 text-xs">
+              <div>
+                <label class="font-bold text-on-surface block mb-1">Update Headline</label>
+                <input id="upd-title-input" type="text" placeholder="e.g. CAP Round 2 Provisional Merit List Published" class="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-surface-container-high text-on-surface text-xs focus:outline-none focus:ring-2 focus:ring-secondary">
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="font-bold text-on-surface block mb-1">Category</label>
+                  <select id="upd-category-input" class="w-full px-3 py-2.5 rounded-xl bg-surface-container-low border border-surface-container-high text-on-surface text-xs focus:outline-none focus:ring-2 focus:ring-secondary">
+                    <option value="cutoffs">Cutoffs &amp; Merit Lists</option>
+                    <option value="admissions">Admissions &amp; CAP Rounds</option>
+                    <option value="scholarships">Scholarships &amp; Fees</option>
+                    <option value="general">General Notice</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="font-bold text-on-surface block mb-1">Action Link</label>
+                  <input id="upd-link-input" type="text" value="/recommendations" class="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-surface-container-high text-on-surface text-xs focus:outline-none focus:ring-2 focus:ring-secondary">
+                </div>
+              </div>
+              <div>
+                <label class="font-bold text-on-surface block mb-1">Summary Message</label>
+                <textarea id="upd-summary-input" rows="3" placeholder="Explain what changed and what students should do next..." class="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-surface-container-high text-on-surface text-xs focus:outline-none focus:ring-2 focus:ring-secondary"></textarea>
+              </div>
+              <label class="flex items-center gap-2 text-xs text-on-surface-variant cursor-pointer">
+                <input id="upd-send-email-check" type="checkbox" checked class="w-4 h-4 accent-secondary">
+                <span>Send email notification immediately to all opted-in subscribers</span>
+              </label>
+              <button type="button" id="btn-publish-update" onclick="CollegeHubImport.publishLatestUpdate()" class="w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-primary/90 text-on-primary text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5">
+                <span class="material-symbols-outlined text-base">send</span>
+                <span>Publish &amp; Email Update</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Add Important Date / Deadline -->
+          <div class="bg-surface-container-lowest p-6 rounded-3xl border border-surface-container-high shadow-xs space-y-4">
+            <h2 class="text-base font-extrabold text-on-surface flex items-center gap-2">
+              <span class="material-symbols-outlined text-secondary">event</span>
+              <span>Add Important Date / Deadline</span>
+            </h2>
+            <div class="space-y-3 text-xs">
+              <div>
+                <label class="font-bold text-on-surface block mb-1">Milestone Title</label>
+                <input id="date-title-input" type="text" placeholder="e.g. CAP Round 3 Option Locking Deadline" class="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-surface-container-high text-on-surface text-xs focus:outline-none focus:ring-2 focus:ring-secondary">
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="font-bold text-on-surface block mb-1">Due Date</label>
+                  <input id="date-due-input" type="date" class="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-surface-container-high text-on-surface text-xs focus:outline-none focus:ring-2 focus:ring-secondary">
+                </div>
+                <div>
+                  <label class="font-bold text-on-surface block mb-1">Category</label>
+                  <select id="date-category-input" class="w-full px-3 py-2.5 rounded-xl bg-surface-container-low border border-surface-container-high text-on-surface text-xs focus:outline-none focus:ring-2 focus:ring-secondary">
+                    <option value="cap_round">CAP Round</option>
+                    <option value="verification">Verification</option>
+                    <option value="reporting">Institute Reporting</option>
+                    <option value="scholarship">Scholarship</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label class="font-bold text-on-surface block mb-1">Reminder Instructions</label>
+                <textarea id="date-desc-input" rows="3" placeholder="Details sent in reminder emails ahead of this deadline..." class="w-full px-3.5 py-2.5 rounded-xl bg-surface-container-low border border-surface-container-high text-on-surface text-xs focus:outline-none focus:ring-2 focus:ring-secondary"></textarea>
+              </div>
+              <button type="button" onclick="CollegeHubImport.addImportantDate()" class="w-full py-2.5 px-4 rounded-xl bg-secondary hover:bg-secondary/90 text-on-secondary text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5">
+                <span class="material-symbols-outlined text-base">add_alert</span>
+                <span>Save Important Date</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Upcoming Important Dates List & Email Dispatch Log -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="bg-surface-container-lowest p-6 rounded-3xl border border-surface-container-high shadow-xs space-y-3">
+            <h3 class="text-sm font-extrabold text-on-surface flex items-center justify-between">
+              <span>Scheduled Important Dates</span>
+              <span id="admin-dates-count" class="text-xs text-secondary font-bold">0</span>
+            </h3>
+            <div id="admin-important-dates-list" class="space-y-2.5 max-h-80 overflow-y-auto pr-1 text-xs"></div>
+          </div>
+
+          <div class="bg-surface-container-lowest p-6 rounded-3xl border border-surface-container-high shadow-xs space-y-3">
+            <h3 class="text-sm font-extrabold text-on-surface flex items-center justify-between">
+              <span>Subscribers &amp; Recent Email Dispatches</span>
+              <span id="admin-subscribers-count" class="text-xs text-secondary font-bold">0 subscribers</span>
+            </h3>
+            <div id="admin-email-logs-list" class="space-y-2 max-h-80 overflow-y-auto pr-1 text-xs"></div>
+          </div>
+        </div>
+      </div> <!-- End tab-content-notifications -->
 
     </main>
   </div>

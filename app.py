@@ -8,6 +8,7 @@ from routes.api_admin import admin_bp
 from routes.api_recommendations import recommendations_bp
 from routes.api_colleges import colleges_bp
 from routes.api_auth import auth_bp
+from routes.api_notifications import notifications_bp
 
 
 def create_app():
@@ -27,6 +28,7 @@ def create_app():
     app.register_blueprint(recommendations_bp)
     app.register_blueprint(colleges_bp)
     app.register_blueprint(auth_bp)
+    app.register_blueprint(notifications_bp)
 
     @app.errorhandler(404)
     def handle_not_found(e):

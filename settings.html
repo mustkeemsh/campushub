@@ -568,52 +568,101 @@
 
         <!-- SECTION 4: Notification & Deadline Alerts -->
         <section id="notificationsAlerts" class="bg-surface-container-lowest dark:bg-[#111a2e] rounded-3xl p-6 sm:p-7 border border-outline-variant/40 dark:border-slate-800 shadow-xs space-y-6">
-          <div class="flex items-center justify-between border-b border-outline-variant/30 dark:border-slate-800 pb-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-outline-variant/30 dark:border-slate-800 pb-4">
             <div class="flex items-center gap-2.5">
-              <span class="material-symbols-outlined text-secondary text-2xl">notifications</span>
+              <span class="material-symbols-outlined text-secondary text-2xl">notifications_active</span>
               <div>
-                <h2 class="text-lg font-bold text-primary dark:text-white">Notification &amp; Deadline Alerts</h2>
-                <p class="text-xs text-on-surface-variant dark:text-slate-400">Select how and when CollegeHub notifies you about key admission milestones.</p>
+                <h2 class="text-lg font-bold text-primary dark:text-white">Email Notifications &amp; Important Date Reminders</h2>
+                <p class="text-xs text-on-surface-variant dark:text-slate-400">Receive email updates on CAP cutoffs and automated reminders before important admission deadlines.</p>
               </div>
+            </div>
+            <span id="smtpStatusBadge" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-surface-container dark:bg-slate-800 text-on-surface-variant dark:text-slate-300 border border-outline-variant/30 dark:border-slate-700 shrink-0">
+              <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+              Checking Mailer...
+            </span>
+          </div>
+
+          <!-- Email Address & Reminder Window Bar -->
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 p-4 rounded-2xl bg-surface-container-low dark:bg-slate-800/70 border border-outline-variant/30 dark:border-slate-700 text-xs">
+            <div class="sm:col-span-6 space-y-1">
+              <label for="notifEmailInput" class="font-bold text-primary dark:text-white block">Alert Delivery Email Address</label>
+              <input id="notifEmailInput" type="email" placeholder="student@gmail.com" class="w-full px-3.5 py-2 rounded-xl bg-surface-container-lowest dark:bg-[#0b1320] border border-outline-variant/50 dark:border-slate-700 text-on-surface dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-secondary">
+            </div>
+            <div class="sm:col-span-3 space-y-1">
+              <label for="notifLeadDays" class="font-bold text-primary dark:text-white block">Remind Me Before</label>
+              <select id="notifLeadDays" onchange="saveNotificationPreferences()" class="w-full px-3 py-2 rounded-xl bg-surface-container-lowest dark:bg-[#0b1320] border border-outline-variant/50 dark:border-slate-700 text-on-surface dark:text-white text-xs focus:outline-none focus:ring-2 focus:ring-secondary">
+                <option value="1">1 Day Before Due Date</option>
+                <option value="3" selected>3 Days Before Due Date</option>
+                <option value="7">7 Days Before Due Date</option>
+                <option value="14">14 Days Before Due Date</option>
+              </select>
+            </div>
+            <div class="sm:col-span-3 flex items-end">
+              <button type="button" onclick="saveNotificationPreferences(true)" class="w-full py-2 px-3.5 rounded-xl bg-secondary hover:bg-secondary/90 text-on-secondary font-bold text-xs transition-all shadow-xs flex items-center justify-center gap-1.5">
+                <span class="material-symbols-outlined text-sm">mark_email_read</span>
+                <span>Save &amp; Enable</span>
+              </button>
             </div>
           </div>
 
-          <div class="space-y-4 text-xs">
+          <div class="space-y-3 text-xs">
             <!-- Alert 1 -->
             <div class="flex items-center justify-between p-3.5 rounded-2xl bg-surface-container-low dark:bg-slate-800 border border-outline-variant/30 dark:border-slate-700">
-              <div class="space-y-0.5">
-                <h3 class="font-bold text-primary dark:text-white">Admissions Cutoffs &amp; Seat Allotment Status Alerts</h3>
-                <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Instant SMS and email notifications when merit lists or seat allocation rounds are published.</p>
+              <div class="space-y-0.5 pr-4">
+                <h3 class="font-bold text-primary dark:text-white">Latest Admissions Updates &amp; CAP Cutoff Alerts</h3>
+                <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Receive email broadcasts whenever new merit lists, CAP rounds, or cutoff updates are published.</p>
               </div>
-              <input type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer" onchange="showToast('Alert preferences saved.')">
+              <input id="notifToggleUpdates" type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="saveNotificationPreferences()">
             </div>
 
             <!-- Alert 2 -->
             <div class="flex items-center justify-between p-3.5 rounded-2xl bg-surface-container-low dark:bg-slate-800 border border-outline-variant/30 dark:border-slate-700">
-              <div class="space-y-0.5">
-                <h3 class="font-bold text-primary dark:text-white">Document Verification &amp; Deficiency Notices</h3>
-                <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Urgent notifications regarding your application status or counseling deadlines.</p>
+              <div class="space-y-0.5 pr-4">
+                <h3 class="font-bold text-primary dark:text-white">Important Dates &amp; Deadline Reminders</h3>
+                <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Automatic reminder emails before option locking, document verification, and reporting deadlines.</p>
               </div>
-              <input type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer" onchange="showToast('Alert preferences saved.')">
+              <input id="notifToggleDeadlines" type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="saveNotificationPreferences()">
             </div>
 
             <!-- Alert 3 -->
             <div class="flex items-center justify-between p-3.5 rounded-2xl bg-surface-container-low dark:bg-slate-800 border border-outline-variant/30 dark:border-slate-700">
-              <div class="space-y-0.5">
-                <h3 class="font-bold text-primary dark:text-white">Counselor Direct Messages &amp; Meeting Reminders</h3>
-                <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Push notifications and calendar reminders for 1-on-1 sessions with Dr. Elena Chen.</p>
+              <div class="space-y-0.5 pr-4">
+                <h3 class="font-bold text-primary dark:text-white">Counselor Direct Messages &amp; Verification Notices</h3>
+                <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Email notices for document deficiency alerts and 1-on-1 counselor schedule updates.</p>
               </div>
-              <input type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer" onchange="showToast('Alert preferences saved.')">
+              <input id="notifToggleCounselor" type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="saveNotificationPreferences()">
             </div>
 
             <!-- Alert 4 -->
             <div class="flex items-center justify-between p-3.5 rounded-2xl bg-surface-container-low dark:bg-slate-800 border border-outline-variant/30 dark:border-slate-700">
-              <div class="space-y-0.5">
+              <div class="space-y-0.5 pr-4">
                 <h3 class="font-bold text-primary dark:text-white">Weekly Admissions Tips &amp; Scholarship Digest</h3>
-                <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Curated weekly newsletter with counseling strategies and campus updates.</p>
+                <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Curated weekly email digest with MahaDBT scholarship deadlines and counseling strategies.</p>
               </div>
-              <input type="checkbox" class="w-5 h-5 accent-secondary cursor-pointer" onchange="showToast('Alert preferences saved.')">
+              <input id="notifToggleWeekly" type="checkbox" class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="saveNotificationPreferences()">
             </div>
+          </div>
+
+          <!-- Test Email & Upcoming Important Dates Preview -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-outline-variant/30 dark:border-slate-800 text-xs">
+            <div class="text-[11px] text-on-surface-variant dark:text-slate-400" id="notifLastDispatchInfo">
+              Test your alert setup to receive a summary of upcoming admission dates right away.
+            </div>
+            <button type="button" id="btnSendTestNotif" onclick="sendTestNotificationEmail()" class="px-4 py-2 rounded-xl bg-primary dark:bg-teal-600 hover:opacity-90 text-on-primary dark:text-white font-bold text-xs transition-all shrink-0 inline-flex items-center gap-1.5 shadow-xs">
+              <span class="material-symbols-outlined text-sm">send</span>
+              <span>Send Test Update &amp; Reminders Email</span>
+            </button>
+          </div>
+
+          <div id="notifPreviewBox" class="hidden p-4 rounded-2xl bg-secondary-container/25 dark:bg-teal-950/40 border border-secondary/30 dark:border-teal-700/50 text-xs space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-secondary dark:text-teal-300 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-sm">mail</span>
+                <span id="notifPreviewHeader">Email Preview</span>
+              </span>
+              <button type="button" onclick="document.getElementById('notifPreviewBox').classList.add('hidden')" class="text-[11px] text-on-surface-variant hover:text-primary dark:hover:text-white">Dismiss</button>
+            </div>
+            <div id="notifPreviewBody" class="text-[11px] text-on-surface-variant dark:text-slate-300 whitespace-pre-wrap font-mono bg-surface-container-lowest/80 dark:bg-[#0b1320]/70 p-3 rounded-xl border border-outline-variant/30 dark:border-slate-700"></div>
           </div>
         </section>
 
@@ -924,8 +973,8 @@
       const icon = document.getElementById('theme-toggle-icon');
       if (icon) icon.textContent = isDark ? 'light_mode' : 'dark_mode';
 
-      // Load user profile
-      loadUserProfile();
+      // Load user profile & notification preferences
+      loadUserProfile().then(() => loadNotificationPreferences());
     });
 
     async function loadUserProfile() {
@@ -973,6 +1022,10 @@
       }
       if (emailInput && profile.email) {
         emailInput.value = profile.email;
+      }
+      const notifEmailInput = document.getElementById('notifEmailInput');
+      if (notifEmailInput && profile.email && !notifEmailInput.value) {
+        notifEmailInput.value = profile.email;
       }
       if (phoneInput) {
         phoneInput.value = profile.phone || '';
@@ -1214,6 +1267,151 @@
     function confirmDeactivation() {
       if (confirm("Deactivate CollegeHub applicant profile? This action will archive your dossier records.")) {
         showToast("Profile deactivation request logged. Advisor confirmation required.");
+      }
+    }
+
+    // Email Notification & Deadline Reminder Preferences
+    function _updateSmtpBadge(smtpConfigured) {
+      const badge = document.getElementById('smtpStatusBadge');
+      if (!badge) return;
+      if (smtpConfigured) {
+        badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shrink-0';
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500"></span>Live SMTP Active';
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 shrink-0';
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500"></span>Preview Mode (Set SMTP_USER/PASS)';
+      }
+    }
+
+    function _getNotifEmailValue() {
+      const notifEl = document.getElementById('notifEmailInput');
+      const profileEl = document.getElementById('inputEmail');
+      const cached = (typeof CollegeHubAuth !== 'undefined' && CollegeHubAuth.getUser()) || {};
+      return ((notifEl && notifEl.value) || (profileEl && profileEl.value) || cached.email || '').trim();
+    }
+
+    async function loadNotificationPreferences() {
+      const email = _getNotifEmailValue();
+      const query = email ? `?email=${encodeURIComponent(email)}` : '';
+      try {
+        const resp = await fetch(`/api/notifications/preferences${query}`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        _updateSmtpBadge(Boolean(data.smtp_configured));
+        const p = data.preferences || {};
+        const notifEmail = document.getElementById('notifEmailInput');
+        if (notifEmail && p.email) notifEmail.value = p.email;
+        const t1 = document.getElementById('notifToggleUpdates');
+        const t2 = document.getElementById('notifToggleDeadlines');
+        const t3 = document.getElementById('notifToggleCounselor');
+        const t4 = document.getElementById('notifToggleWeekly');
+        const lead = document.getElementById('notifLeadDays');
+        if (t1) t1.checked = p.email_updates_enabled !== false;
+        if (t2) t2.checked = p.deadline_reminders_enabled !== false;
+        if (t3) t3.checked = p.counselor_reminders_enabled !== false;
+        if (t4) t4.checked = Boolean(p.weekly_digest_enabled);
+        if (lead && p.reminder_days_before) lead.value = String(p.reminder_days_before);
+
+        const infoEl = document.getElementById('notifLastDispatchInfo');
+        if (infoEl && data.recent_logs && data.recent_logs.length > 0) {
+          const latest = data.recent_logs[0];
+          infoEl.textContent = `Last alert (${latest.status}): "${latest.subject}"`;
+        }
+      } catch (e) {
+        console.warn('Could not load notification preferences:', e);
+      }
+    }
+
+    async function saveNotificationPreferences(sendWelcome = false) {
+      const email = _getNotifEmailValue();
+      if (!email || !email.includes('@')) {
+        showToast('Please enter a valid email address for notifications.');
+        return;
+      }
+      const cached = (typeof CollegeHubAuth !== 'undefined' && CollegeHubAuth.getUser()) || {};
+      const payload = {
+        email: email,
+        full_name: document.getElementById('inputLegalName')?.value.trim() || cached.name || '',
+        email_updates_enabled: Boolean(document.getElementById('notifToggleUpdates')?.checked),
+        deadline_reminders_enabled: Boolean(document.getElementById('notifToggleDeadlines')?.checked),
+        counselor_reminders_enabled: Boolean(document.getElementById('notifToggleCounselor')?.checked),
+        weekly_digest_enabled: Boolean(document.getElementById('notifToggleWeekly')?.checked),
+        reminder_days_before: parseInt(document.getElementById('notifLeadDays')?.value || '3', 10),
+        send_welcome: Boolean(sendWelcome)
+      };
+
+      try {
+        const resp = await fetch('/api/notifications/preferences', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await resp.json();
+        if (resp.ok && data.status === 'success') {
+          _updateSmtpBadge(Boolean(data.smtp_configured));
+          showToast(sendWelcome ? `Email alerts enabled for ${email}!` : 'Email alert preferences saved.');
+        } else {
+          showToast(data.message || 'Could not save alert preferences.');
+        }
+      } catch (e) {
+        showToast('Network error saving notification preferences.');
+      }
+    }
+
+    async function sendTestNotificationEmail() {
+      const email = _getNotifEmailValue();
+      if (!email || !email.includes('@')) {
+        showToast('Please enter a valid email address first.');
+        return;
+      }
+      const btn = document.getElementById('btnSendTestNotif');
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="material-symbols-outlined text-sm animate-spin">progress_activity</span><span>Sending...</span>';
+      }
+      try {
+        const cached = (typeof CollegeHubAuth !== 'undefined' && CollegeHubAuth.getUser()) || {};
+        const resp = await fetch('/api/notifications/test-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email,
+            full_name: document.getElementById('inputLegalName')?.value.trim() || cached.name || '',
+            email_updates_enabled: Boolean(document.getElementById('notifToggleUpdates')?.checked),
+            deadline_reminders_enabled: Boolean(document.getElementById('notifToggleDeadlines')?.checked),
+            counselor_reminders_enabled: Boolean(document.getElementById('notifToggleCounselor')?.checked),
+            weekly_digest_enabled: Boolean(document.getElementById('notifToggleWeekly')?.checked),
+            reminder_days_before: parseInt(document.getElementById('notifLeadDays')?.value || '3', 10)
+          })
+        });
+        const data = await resp.json();
+        if (resp.ok && data.status === 'success') {
+          _updateSmtpBadge(Boolean(data.smtp_configured));
+          showToast(data.message || 'Notification processed!');
+          const box = document.getElementById('notifPreviewBox');
+          const hdr = document.getElementById('notifPreviewHeader');
+          const body = document.getElementById('notifPreviewBody');
+          if (box && hdr && body && data.preview) {
+            hdr.textContent = data.smtp_configured
+              ? `Delivered to ${data.preview.to}: ${data.preview.subject}`
+              : `Email Preview (Configure SMTP_USER & SMTP_PASSWORD in .env/Vercel for live inbox delivery)`;
+            body.textContent = `Subject: ${data.preview.subject}\n\n${data.preview.text}`;
+            box.classList.remove('hidden');
+          }
+          const infoEl = document.getElementById('notifLastDispatchInfo');
+          if (infoEl && data.preview) {
+            infoEl.textContent = `Last alert (${data.delivery_status}): "${data.preview.subject}"`;
+          }
+        } else {
+          showToast(data.message || 'Unable to send test email.');
+        }
+      } catch (e) {
+        showToast('Network error sending test email.');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<span class="material-symbols-outlined text-sm">send</span><span>Send Test Update &amp; Reminders Email</span>';
+        }
       }
     }
 

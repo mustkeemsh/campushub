@@ -26,18 +26,21 @@
     const tabFaqs = document.getElementById('tab-content-faqs');
     const tabImport = document.getElementById('tab-content-import');
     const tabApprovals = document.getElementById('tab-content-approvals');
+    const tabNotifications = document.getElementById('tab-content-notifications');
 
     const btnFaqs = document.getElementById('nav-btn-faqs');
     const btnImport = document.getElementById('nav-btn-import');
     const btnApprovals = document.getElementById('nav-btn-approvals');
+    const btnNotifications = document.getElementById('nav-btn-notifications');
 
     // Hide all
     if (tabFaqs) tabFaqs.classList.add('hidden');
     if (tabImport) tabImport.classList.add('hidden');
     if (tabApprovals) tabApprovals.classList.add('hidden');
+    if (tabNotifications) tabNotifications.classList.add('hidden');
 
     // Reset button styles
-    [btnFaqs, btnImport, btnApprovals].forEach(btn => {
+    [btnFaqs, btnImport, btnApprovals, btnNotifications].forEach(btn => {
       if (btn) {
         btn.classList.remove('bg-secondary-container', 'text-on-secondary-container', 'font-bold');
         btn.classList.add('text-on-surface-variant', 'font-semibold');
@@ -58,6 +61,13 @@
         btnApprovals.classList.remove('text-on-surface-variant', 'font-semibold');
       }
       loadImportBatches();
+    } else if (tab === 'notifications') {
+      if (tabNotifications) tabNotifications.classList.remove('hidden');
+      if (btnNotifications) {
+        btnNotifications.classList.add('bg-secondary-container', 'text-on-secondary-container', 'font-bold');
+        btnNotifications.classList.remove('text-on-surface-variant', 'font-semibold');
+      }
+      loadAdminNotifications();
     } else {
       if (tabFaqs) tabFaqs.classList.remove('hidden');
       if (btnFaqs) {
@@ -730,7 +740,209 @@
   }
 
   // -------------------------------------------------------------------------
-  // 8. Public API Export
+  // 8. Email Updates & Important Dates Reminders
+  // -------------------------------------------------------------------------
+  function _esc(str) {
+    return String(str || '').replace(/[&<>"']/g, m => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[m]));
+  }
+
+  function _notifyToast(title, desc) {
+    if (typeof window.showToast === 'function') {
+      window.showToast(title, desc);
+    } else {
+      alert(`${title}: ${desc}`);
+    }
+  }
+
+  async function loadAdminNotifications() {
+    try {
+      const resp = await fetch('/api/admin/notifications/overview');
+      const data = await resp.json();
+      if (!resp.ok || data.status !== 'success') return;
+
+      const badge = document.getElementById('admin-smtp-badge');
+      if (badge) {
+        if (data.smtp_configured) {
+          badge.className = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold border border-emerald-500/30';
+          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span>Live SMTP (${_esc(data.smtp_sender)})`;
+        } else {
+          badge.className = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 text-xs font-bold border border-amber-500/30';
+          badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-500"></span>Preview Mode (Set SMTP_USER/PASS)`;
+        }
+      }
+
+      const dates = data.important_dates || [];
+      const datesCount = document.getElementById('admin-dates-count');
+      if (datesCount) datesCount.textContent = `${dates.length} active`;
+
+      const datesList = document.getElementById('admin-important-dates-list');
+      if (datesList) {
+        if (dates.length === 0) {
+          datesList.innerHTML = '<div class="p-4 text-center text-on-surface-variant bg-surface-container-low rounded-2xl">No important dates scheduled.</div>';
+        } else {
+          datesList.innerHTML = dates.map(d => {
+            const left = d.days_remaining;
+            const badgeText = left === null ? '' : (left < 0 ? 'Passed' : (left === 0 ? 'Due Today' : `${left}d left`));
+            return `
+              <div class="p-3.5 rounded-2xl bg-surface-container-low border border-surface-container-high flex items-start justify-between gap-3">
+                <div class="space-y-1">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="px-2 py-0.5 rounded-full bg-secondary-container text-on-secondary-container font-bold text-[10px]">${_esc(d.due_date)}</span>
+                    ${badgeText ? `<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 font-bold text-[10px]">${_esc(badgeText)}</span>` : ''}
+                    <span class="text-[10px] uppercase font-bold text-on-surface-variant">${_esc(d.category)}</span>
+                  </div>
+                  <div class="font-bold text-on-surface">${_esc(d.title)}</div>
+                  <div class="text-[11px] text-on-surface-variant">${_esc(d.description)}</div>
+                </div>
+                <button type="button" onclick="CollegeHubImport.deleteImportantDate('${_esc(d.id)}')" class="p-1.5 rounded-lg text-error hover:bg-error-container/30 transition-colors shrink-0" title="Remove Date">
+                  <span class="material-symbols-outlined text-base">delete</span>
+                </button>
+              </div>
+            `;
+          }).join('');
+        }
+      }
+
+      const subs = data.subscribers || [];
+      const logs = data.dispatch_logs || [];
+      const subCountEl = document.getElementById('admin-subscribers-count');
+      if (subCountEl) subCountEl.textContent = `${subs.length} subscriber(s) • ${logs.length} log(s)`;
+
+      const logsList = document.getElementById('admin-email-logs-list');
+      if (logsList) {
+        if (logs.length === 0) {
+          logsList.innerHTML = `<div class="p-4 text-center text-on-surface-variant bg-surface-container-low rounded-2xl">${subs.length} subscribed user(s). No emails dispatched yet.</div>`;
+        } else {
+          logsList.innerHTML = logs.map(l => `
+            <div class="p-3 rounded-2xl bg-surface-container-low border border-surface-container-high flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="font-bold text-on-surface truncate">${_esc(l.subject)}</div>
+                <div class="text-[11px] text-on-surface-variant truncate">To: ${_esc(l.recipient_email)} &bull; ${_esc(l.notification_type)}</div>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${l.status === 'sent' ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'}">${_esc(l.status)}</span>
+            </div>
+          `).join('');
+        }
+      }
+    } catch (err) {
+      console.warn('Could not load admin notifications overview:', err);
+    }
+  }
+
+  async function publishLatestUpdate() {
+    const title = (document.getElementById('upd-title-input')?.value || '').trim();
+    const category = document.getElementById('upd-category-input')?.value || 'admissions';
+    const actionUrl = (document.getElementById('upd-link-input')?.value || '/recommendations').trim();
+    const summary = (document.getElementById('upd-summary-input')?.value || '').trim();
+    const sendEmail = Boolean(document.getElementById('upd-send-email-check')?.checked);
+
+    if (!title || !summary) {
+      _notifyToast('Missing Fields', 'Please enter both an update headline and summary.');
+      return;
+    }
+
+    const btn = document.getElementById('btn-publish-update');
+    if (btn) btn.disabled = true;
+
+    try {
+      const resp = await fetch('/api/admin/notifications/updates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, category, summary, action_url: actionUrl, send_email: sendEmail })
+      });
+      const data = await resp.json();
+      if (resp.ok && data.status === 'success') {
+        document.getElementById('upd-title-input').value = '';
+        document.getElementById('upd-summary-input').value = '';
+        const countMsg = sendEmail
+          ? `Sent: ${data.sent_count}, Preview logged: ${data.preview_count}.`
+          : 'Saved to portal feed.';
+        _notifyToast('Update Published', countMsg);
+        loadAdminNotifications();
+      } else {
+        _notifyToast('Error', data.message || 'Could not publish update.');
+      }
+    } catch (e) {
+      _notifyToast('Network Error', e.message);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function addImportantDate() {
+    const title = (document.getElementById('date-title-input')?.value || '').trim();
+    const dueDate = (document.getElementById('date-due-input')?.value || '').trim();
+    const category = document.getElementById('date-category-input')?.value || 'cap_round';
+    const description = (document.getElementById('date-desc-input')?.value || '').trim();
+
+    if (!title || !dueDate) {
+      _notifyToast('Missing Fields', 'Please provide both a milestone title and due date.');
+      return;
+    }
+
+    try {
+      const resp = await fetch('/api/admin/notifications/dates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, due_date: dueDate, category, description })
+      });
+      const data = await resp.json();
+      if (resp.ok && data.status === 'success') {
+        document.getElementById('date-title-input').value = '';
+        document.getElementById('date-due-input').value = '';
+        document.getElementById('date-desc-input').value = '';
+        _notifyToast('Date Saved', `${title} scheduled for ${dueDate}.`);
+        loadAdminNotifications();
+      } else {
+        _notifyToast('Error', data.message || 'Could not add important date.');
+      }
+    } catch (e) {
+      _notifyToast('Network Error', e.message);
+    }
+  }
+
+  async function deleteImportantDate(dateId) {
+    try {
+      const resp = await fetch(`/api/admin/notifications/dates/${encodeURIComponent(dateId)}`, { method: 'DELETE' });
+      if (resp.ok) {
+        _notifyToast('Date Removed', 'Important date removed from schedule.');
+        loadAdminNotifications();
+      }
+    } catch (e) {
+      _notifyToast('Error', e.message);
+    }
+  }
+
+  async function sendDueDateReminders() {
+    const btn = document.getElementById('btn-run-reminders');
+    if (btn) btn.disabled = true;
+    try {
+      const resp = await fetch('/api/admin/notifications/send-reminders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: false })
+      });
+      const data = await resp.json();
+      if (resp.ok && data.status === 'success') {
+        _notifyToast(
+          'Reminders Processed',
+          `Sent: ${data.sent_count}, Preview: ${data.preview_count}, Already sent: ${data.skipped_count}`
+        );
+        loadAdminNotifications();
+      } else {
+        _notifyToast('Error', data.message || 'Failed to dispatch reminders.');
+      }
+    } catch (e) {
+      _notifyToast('Network Error', e.message);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 9. Public API Export
   // -------------------------------------------------------------------------
   return {
     switchAdminTab,
@@ -747,6 +959,11 @@
     viewBatchDetails,
     closeBatchDetailsModal,
     openColumnGuide,
-    closeColumnGuide
+    closeColumnGuide,
+    loadAdminNotifications,
+    publishLatestUpdate,
+    addImportantDate,
+    deleteImportantDate,
+    sendDueDateReminders
   };
 });

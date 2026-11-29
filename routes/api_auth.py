@@ -3,15 +3,13 @@ import re
 import json
 import time
 import random
-import smtplib
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from datetime import datetime
 from flask import Blueprint, request, jsonify, session, redirect, current_app, render_template_string
 from werkzeug.security import generate_password_hash
 from urllib.parse import urlencode, quote
 from database import db
 from config import Config
+from routes.email_service import send_email, build_verification_code_email, is_smtp_configured
 
 auth_bp = Blueprint('auth_bp', __name__)
 
@@ -164,6 +162,7 @@ def sync_supabase_session():
     session['user_name'] = user_info.get('name', full_name)
     session['user_role'] = user_info.get('role', role)
     session.permanent = True
+    db.ensure_notification_subscription(email, user_info.get('name', full_name))
 
     return jsonify({
         "status": "success",
@@ -182,100 +181,12 @@ def send_verification_email(to_email, code):
     Send a real 6-digit verification code email to the user's Gmail address via SMTP.
     Returns (success: bool, status_message: str).
     """
-    smtp_user = Config.SMTP_USER
-    smtp_pass = Config.SMTP_PASSWORD
-    smtp_server = Config.SMTP_SERVER or 'smtp.gmail.com'
-    smtp_port = Config.SMTP_PORT or 587
-
-    if not smtp_user or not smtp_pass:
+    if not is_smtp_configured():
         print(f"[AUTH EMAIL NOTICE] SMTP credentials (SMTP_USER/SMTP_PASSWORD) not configured in .env. Reset code for {to_email}: {code}")
         return False, "SMTP credentials are not configured in .env."
 
-    try:
-        msg = MIMEMultipart('alternative')
-        msg['Subject'] = f"{code} is your CollegeHub verification code"
-        msg['From'] = f"{Config.SMTP_FROM_NAME} <{smtp_user}>"
-        msg['To'] = to_email
-
-        text_content = f"""Hello,
-
-Your 6-digit verification code for resetting your CollegeHub account password is:
-
-    {code}
-
-This code is valid for 10 minutes.
-If you did not request this verification code, please ignore this email.
-
-Best regards,
-CollegeHub Academic Admissions Team
-"""
-        html_content = f"""<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f9; margin: 0; padding: 24px; color: #0f172a; }}
-    .container {{ max-width: 500px; margin: 0 auto; background: #ffffff; border-radius: 20px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 10px 25px rgba(0,0,0,0.06); }}
-    .header {{ background: #004d4d; padding: 28px 24px; text-align: center; color: #ffffff; }}
-    .logo {{ font-size: 24px; font-weight: 800; letter-spacing: -0.5px; }}
-    .logo span {{ color: #4fd1c5; }}
-    .content {{ padding: 32px 28px; }}
-    .title {{ font-size: 20px; font-weight: 700; color: #0f172a; margin-bottom: 12px; }}
-    .text {{ font-size: 14px; color: #475569; line-height: 1.6; margin-bottom: 24px; }}
-    .otp-box {{ background: #f0fdfa; border: 2px dashed #0d9488; border-radius: 14px; padding: 20px; text-align: center; margin-bottom: 24px; }}
-    .otp-label {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #0d9488; margin-bottom: 6px; }}
-    .otp-code {{ font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #004d4d; }}
-    .otp-expiry {{ font-size: 12px; color: #0f766e; margin-top: 8px; font-weight: 600; }}
-    .security-note {{ font-size: 12px; color: #64748b; line-height: 1.5; background: #f8fafc; border-left: 3px solid #cbd5e1; padding: 12px 14px; border-radius: 0 8px 8px 0; margin-bottom: 24px; }}
-    .footer {{ border-top: 1px solid #f1f5f9; padding: 20px 28px; font-size: 12px; color: #94a3b8; text-align: center; line-height: 1.5; }}
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="header">
-      <div class="logo">College<span>Hub</span></div>
-      <div style="font-size: 12px; opacity: 0.85; margin-top: 4px;">Academic Admissions & Counseling Matrix</div>
-    </div>
-    <div class="content">
-      <div class="title">Reset Account Password</div>
-      <div class="text">
-        We received a request to reset your password. Please use the following 6-digit verification code to complete the verification process:
-      </div>
-      <div class="otp-box">
-        <div class="otp-label">Verification Code</div>
-        <div class="otp-code">{code}</div>
-        <div class="otp-expiry">&#9201; Valid for 10 minutes</div>
-      </div>
-      <div class="security-note">
-        <strong>Security Notice:</strong> Never share this code with anyone. CollegeHub counselors will never ask for your verification code. If you did not make this request, please disregard this email.
-      </div>
-    </div>
-    <div class="footer">
-      &copy; 2025 CollegeHub Academic Admissions. All rights reserved.<br>
-      This is an automated security transmission. Replies to this email are not monitored.
-    </div>
-  </div>
-</body>
-</html>"""
-
-        msg.attach(MIMEText(text_content, 'plain'))
-        msg.attach(MIMEText(html_content, 'html'))
-
-        if Config.SMTP_USE_SSL or smtp_port == 465:
-            server = smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=12)
-        else:
-            server = smtplib.SMTP(smtp_server, smtp_port, timeout=12)
-            if Config.SMTP_USE_TLS:
-                server.starttls()
-
-        server.login(smtp_user, smtp_pass)
-        server.send_message(msg)
-        server.quit()
-        print(f"[AUTH EMAIL SUCCESS] Verification code dispatched to {to_email}")
-        return True, "Email sent successfully."
-    except Exception as e:
-        print(f"[AUTH EMAIL ERROR] Could not dispatch email to {to_email}: {e}")
-        return False, str(e)
+    subject, text_content, html_content = build_verification_code_email(code)
+    return send_email(to_email, subject, text_content, html_content)
 
 
 def create_google_user_session(email, full_name=None, picture=None, google_id=None, role='student'):
@@ -309,6 +220,7 @@ def create_google_user_session(email, full_name=None, picture=None, google_id=No
     session['user_name'] = user_info.get('name', full_name)
     session['user_role'] = user_info.get('role', role)
     session.permanent = True
+    db.ensure_notification_subscription(email, user_info.get('name', full_name))
     return user_info
 
 
@@ -496,6 +408,7 @@ def register():
     session['user_email'] = email
     session['user_name'] = full_name
     session['user_role'] = role
+    db.ensure_notification_subscription(email, full_name)
 
     return jsonify({
         "status": "success",

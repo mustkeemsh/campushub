@@ -836,6 +836,44 @@
       </div>
     </section>
 
+    <!-- Email Updates & Important Dates Reminders Section -->
+    <section class="w-full pb-20 px-6 lg:px-12 bg-surface">
+      <div class="max-w-7xl mx-auto rounded-3xl bg-surface-container-lowest dark:bg-[#111a2e] border border-surface-container-high dark:border-slate-800 shadow-sm p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div class="lg:col-span-6 space-y-4">
+          <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container text-xs font-bold">
+            <span class="material-symbols-outlined text-sm">notifications_active</span>
+            <span>Email Alerts &amp; Deadline Reminders</span>
+          </span>
+          <h2 class="text-2xl sm:text-3xl font-extrabold text-primary dark:text-white leading-tight">
+            Never Miss a CAP Round Cutoff or Important Admission Date
+          </h2>
+          <p class="text-xs sm:text-sm text-on-surface-variant dark:text-slate-300 leading-relaxed">
+            Subscribe with your email to get instant updates when merit lists or cutoffs drop, plus automatic reminders before locking and document verification deadlines.
+          </p>
+          <form onsubmit="subscribeEmailAlerts(event)" class="flex flex-col sm:flex-row gap-2.5 pt-1">
+            <input id="homeNotifEmailInput" type="email" required placeholder="Enter your Gmail or student email..." class="flex-1 px-4 py-3 rounded-xl bg-surface-container-low dark:bg-slate-800 border border-surface-container-high dark:border-slate-700 text-xs sm:text-sm text-on-surface dark:text-white focus:outline-none focus:ring-2 focus:ring-secondary">
+            <button id="homeNotifSubmitBtn" type="submit" class="px-5 py-3 rounded-xl bg-secondary hover:bg-secondary/90 text-on-secondary font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center justify-center gap-1.5 shrink-0">
+              <span class="material-symbols-outlined text-base">mark_email_read</span>
+              <span>Enable Email Alerts</span>
+            </button>
+          </form>
+          <p id="homeNotifStatusMsg" class="hidden text-xs font-semibold"></p>
+        </div>
+
+        <div class="lg:col-span-6 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-secondary dark:text-teal-400">Upcoming Important Dates</span>
+            <a href="settings.html#notificationsAlerts" class="text-xs font-bold text-primary dark:text-slate-300 hover:text-secondary underline">Customize Reminders</a>
+          </div>
+          <div id="homeImportantDatesList" class="space-y-2.5 text-xs">
+            <div class="p-3.5 rounded-2xl bg-surface-container-low dark:bg-slate-800/60 border border-surface-container-high dark:border-slate-700 text-on-surface-variant">
+              Loading upcoming admissions dates...
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Floating Ask CollegeHub AI Chatbot Button -->
     <div class="fixed bottom-6 right-6 z-40 flex flex-col items-end">
       <button aria-label="Ask CollegeHub AI Chatbot" class="group relative flex items-center gap-3 bg-secondary text-on-secondary px-5 py-3.5 rounded-full shadow-2xl hover:scale-105 hover:bg-secondary/95 transition-all duration-200" id="floatingChatbotBtn" onclick="toggleChatbotModal()">
@@ -1304,6 +1342,88 @@
       if (e.key === 'collegehub-theme') {
         applyTheme(e.newValue || 'light');
       }
+    });
+
+    async function loadHomeImportantDates() {
+      const container = document.getElementById('homeImportantDatesList');
+      if (!container) return;
+      try {
+        const resp = await fetch('/api/notifications/updates');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const dates = (data.important_dates || []).slice(0, 3);
+        if (dates.length === 0) {
+          container.innerHTML = '<div class="p-3.5 rounded-2xl bg-surface-container-low text-on-surface-variant">No upcoming deadlines scheduled.</div>';
+          return;
+        }
+        container.innerHTML = dates.map(d => {
+          const left = d.days_remaining;
+          const badge = left === null ? '' : (left < 0 ? 'Closed' : (left === 0 ? 'Due Today' : `In ${left} day${left === 1 ? '' : 's'}`));
+          return `
+            <div class="p-3.5 rounded-2xl bg-surface-container-low dark:bg-slate-800/70 border border-surface-container-high dark:border-slate-700 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="font-bold text-primary dark:text-white truncate">${escapeHtml(d.title)}</div>
+                <div class="text-[11px] text-on-surface-variant dark:text-slate-400 mt-0.5">${escapeHtml(d.due_date)}</div>
+              </div>
+              ${badge ? `<span class="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold shrink-0">${escapeHtml(badge)}</span>` : ''}
+            </div>
+          `;
+        }).join('');
+      } catch (e) {}
+    }
+
+    async function subscribeEmailAlerts(e) {
+      e.preventDefault();
+      const inp = document.getElementById('homeNotifEmailInput');
+      const btn = document.getElementById('homeNotifSubmitBtn');
+      const msgEl = document.getElementById('homeNotifStatusMsg');
+      const email = (inp?.value || '').trim();
+      if (!email) return;
+
+      if (btn) btn.disabled = true;
+      try {
+        const resp = await fetch('/api/notifications/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email,
+            email_updates_enabled: true,
+            deadline_reminders_enabled: true,
+            send_welcome: true
+          })
+        });
+        const data = await resp.json();
+        if (msgEl) {
+          msgEl.classList.remove('hidden', 'text-error', 'text-emerald-600');
+          if (resp.ok && data.status === 'success') {
+            msgEl.classList.add('text-emerald-600');
+            msgEl.textContent = data.smtp_configured
+              ? `Subscribed! Confirmation & upcoming dates sent to ${email}.`
+              : `Subscribed ${email} for updates & important date reminders!`;
+            if (inp) inp.value = '';
+          } else {
+            msgEl.classList.add('text-error');
+            msgEl.textContent = data.message || 'Could not enable alerts.';
+          }
+        }
+      } catch (err) {
+        if (msgEl) {
+          msgEl.classList.remove('hidden');
+          msgEl.classList.add('text-error');
+          msgEl.textContent = 'Network error. Please try again.';
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      loadHomeImportantDates();
+      try {
+        const u = JSON.parse(localStorage.getItem('collegehub_user') || 'null');
+        const inp = document.getElementById('homeNotifEmailInput');
+        if (u && u.email && inp && !inp.value) inp.value = u.email;
+      } catch (e) {}
     });
   </script>
   <script src="assets/js/demo-data.js"></script>

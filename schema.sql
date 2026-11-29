@@ -846,3 +846,51 @@ SELECT
     1280,
     167
 WHERE NOT EXISTS (SELECT 1 FROM public.faqs WHERE question = 'What are the central library hours and research lab computing facilities?');
+
+-- ============================================================================
+-- 14. Email Notifications, Important Dates & Reminder Dispatch Logs
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.notification_preferences (
+    email VARCHAR(255) PRIMARY KEY,
+    full_name VARCHAR(255) DEFAULT 'Student Applicant',
+    email_updates_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    deadline_reminders_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    counselor_reminders_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    weekly_digest_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    reminder_days_before INTEGER NOT NULL DEFAULT 3,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.important_dates (
+    id VARCHAR(100) PRIMARY KEY,
+    title VARCHAR(255) NOT NULL,
+    due_date VARCHAR(20) NOT NULL,
+    category VARCHAR(80) NOT NULL DEFAULT 'cap_round',
+    description TEXT NOT NULL DEFAULT '',
+    action_url VARCHAR(255) DEFAULT '/profile',
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.latest_updates (
+    id VARCHAR(100) PRIMARY KEY,
+    title VARCHAR(255) NOT NULL,
+    category VARCHAR(80) NOT NULL DEFAULT 'admissions',
+    summary TEXT NOT NULL,
+    action_url VARCHAR(255) DEFAULT '/recommendations',
+    emailed_at TIMESTAMPTZ,
+    recipients_count INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.email_dispatch_logs (
+    id VARCHAR(100) PRIMARY KEY,
+    recipient_email VARCHAR(255) NOT NULL,
+    subject VARCHAR(255) NOT NULL,
+    notification_type VARCHAR(80) NOT NULL,
+    reference_id VARCHAR(100),
+    status VARCHAR(40) NOT NULL DEFAULT 'queued_preview',
+    detail TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
