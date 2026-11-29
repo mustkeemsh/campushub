@@ -88,22 +88,12 @@
     .dark ::-webkit-scrollbar-thumb { background: #44474d; }
   </style>
   <link rel="stylesheet" href="assets/css/theme.css">
-  <script>
-    (function() {
-      const saved = localStorage.getItem('collegehub-theme');
-      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      if (saved === 'dark' || (!saved && prefersDark)) {
-        document.documentElement.classList.add('dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-      }
-    })();
-  </script>
+  <script src="assets/js/theme-manager.js"></script>
 </head>
-<body class="bg-[#f9f9f8] text-[#1a1c1c] dark:bg-[#0d1320] dark:text-[#f1f5f9] min-h-screen font-sans flex flex-col antialiased selection:bg-secondary/20 selection:text-secondary">
+<body class="bg-[#f9f9f8] text-[#1a1c1c] dark:bg-[#0b1320] dark:text-[#f1f5f9] min-h-screen font-sans flex flex-col antialiased selection:bg-secondary/20 selection:text-secondary">
 
   <!-- Global Header -->
-  <header class="sticky top-0 z-40 bg-surface/90 dark:bg-[#0d1320]/90 backdrop-blur-md border-b border-outline-variant/40 dark:border-slate-800 transition-colors">
+  <header class="sticky top-0 z-40 bg-surface/90 dark:bg-[#0b1320]/90 backdrop-blur-md border-b border-outline-variant/40 dark:border-slate-800">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
       
       <!-- Brand Logo -->
@@ -698,25 +688,8 @@
 
     let currentCategoryFilter = 'all';
 
-    function toggleTheme() {
-      const isDark = document.documentElement.classList.toggle('dark');
-      localStorage.setItem('collegehub-theme', isDark ? 'dark' : 'light');
-      const icon = document.getElementById('theme-toggle-icon');
-      if (icon) icon.textContent = isDark ? 'light_mode' : 'dark_mode';
-    }
-
     // Initialize Page
     document.addEventListener('DOMContentLoaded', () => {
-      // Sync theme
-      const savedTheme = localStorage.getItem('collegehub-theme');
-      const isDark = savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      if (isDark) {
-        document.documentElement.classList.add('dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-      }
-      const icon = document.getElementById('theme-toggle-icon');
-      if (icon) icon.textContent = isDark ? 'light_mode' : 'dark_mode';
       renderSavedFaqs();
     });
 

@@ -63,21 +63,11 @@
     };
   </script>
   <link rel="stylesheet" href="assets/css/theme.css">
-  <script>
-    (function() {
-      const saved = localStorage.getItem('collegehub-theme');
-      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      if (saved === 'dark' || (!saved && prefersDark)) {
-        document.documentElement.classList.add('dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-      }
-    })();
-  </script>
+  <script src="assets/js/theme-manager.js"></script>
   <!-- Official Supabase JS SDK (Publishable Key Only) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
-<body class="bg-surface font-sans text-on-surface antialiased transition-colors duration-200 min-h-screen flex flex-col justify-between selection:bg-secondary/20">
+<body class="bg-surface dark:bg-[#0b1320] font-sans text-on-surface dark:text-[#f1f5f9] antialiased min-h-screen flex flex-col justify-between selection:bg-secondary/20">
 
   <!-- Top Navigation Header -->
   <header class="fixed top-0 w-full z-50 bg-surface/90 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)] border-b border-surface-container-high/60">
@@ -503,13 +493,6 @@
       if (typeof CollegeHubAuth !== 'undefined') {
         CollegeHubAuth.openForgotPasswordModal(email);
       }
-    }
-
-    function toggleTheme() {
-      const isDark = document.documentElement.classList.toggle('dark');
-      localStorage.setItem('collegehub-theme', isDark ? 'dark' : 'light');
-      const icon = document.getElementById('theme-toggle-icon');
-      if (icon) icon.textContent = isDark ? 'light_mode' : 'dark_mode';
     }
 
     document.addEventListener('DOMContentLoaded', () => {

@@ -1691,10 +1691,46 @@ class TestCollegeHub(unittest.TestCase):
             html = self.client.get(auth_path).data.decode('utf-8')
             self.assertIn('Continue as Guest', html)
 
-        js_src = self.client.get('/assets/js/auth-session.js').data.decode('utf-8')
+        with self.client.get('/assets/js/auth-session.js') as res_js:
+            js_src = res_js.data.decode('utf-8')
         self.assertIn('enforceGuestAccessGate', js_src)
         self.assertIn('Guest User', js_src)
         self.assertIn('Guest Session', js_src)
+
+    def test_31_unified_theme_architecture_and_visibility(self):
+        """All pages use shared theme-manager.js + theme.css with safe transitions and dark-mode contrast rules."""
+        with self.client.get('/assets/js/theme-manager.js') as res_tm:
+            self.assertEqual(res_tm.status_code, 200)
+            tm_js = res_tm.data.decode('utf-8')
+        for token in ('startViewTransition', 'theme-switching', 'prefers-reduced-motion', 'colorScheme', 'CollegeHubTheme'):
+            self.assertIn(token, tm_js)
+
+        with self.client.get('/assets/css/theme.css') as res_css:
+            self.assertEqual(res_css.status_code, 200)
+            css = res_css.data.decode('utf-8')
+        for rule in (
+            '::view-transition',
+            'html.theme-switching',
+            r'hover\:bg-surface-container',
+            r'focus\:bg-surface-container-lowest',
+            'button.bg-primary',
+            'input:not([type="checkbox"])',
+        ):
+            self.assertIn(rule, css)
+
+        routes = (
+            '/', '/faqs', '/recommendations', '/about', '/admin-login',
+            '/login', '/signin', '/signup', '/reset-password',
+            '/profile', '/saved', '/settings',
+        )
+        for path in routes:
+            with self.client.get(path) as res_page:
+                self.assertEqual(res_page.status_code, 200, f'{path} failed to load')
+                html = res_page.data.decode('utf-8')
+            head = html.split('</head>', 1)[0]
+            self.assertIn('assets/css/theme.css', head, f'{path} missing theme.css')
+            self.assertIn('assets/js/theme-manager.js', head, f'{path} missing theme-manager.js')
+            self.assertNotIn('function toggleTheme', html, f'{path} still defines duplicate toggleTheme')
 
 
 if __name__ == '__main__':

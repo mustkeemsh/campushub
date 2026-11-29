@@ -62,19 +62,9 @@
     };
   </script>
   <link rel="stylesheet" href="assets/css/theme.css">
-  <script>
-    (function() {
-      const saved = localStorage.getItem('collegehub-theme');
-      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      if (saved === 'dark' || (!saved && prefersDark)) {
-        document.documentElement.classList.add('dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-      }
-    })();
-  </script>
+  <script src="assets/js/theme-manager.js"></script>
 </head>
-<body class="bg-surface font-sans text-on-surface antialiased min-h-screen flex flex-col justify-between selection:bg-secondary/20">
+<body class="bg-surface dark:bg-[#0b1320] font-sans text-on-surface dark:text-[#f1f5f9] antialiased min-h-screen flex flex-col justify-between selection:bg-secondary/20">
 
   <!-- Top Navigation Header -->
   <header class="w-full bg-surface/90 backdrop-blur-xl border-b border-surface-container-high/60 py-4 px-6 lg:px-12">

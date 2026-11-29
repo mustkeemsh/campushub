@@ -81,19 +81,9 @@
     };
   </script>
   <link rel="stylesheet" href="assets/css/theme.css">
-  <script>
-    (function() {
-      const saved = localStorage.getItem('collegehub-theme');
-      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      if (saved === 'dark' || (!saved && prefersDark)) {
-        document.documentElement.classList.add('dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-      }
-    })();
-  </script>
+  <script src="assets/js/theme-manager.js"></script>
 </head>
-<body class="bg-surface font-sans text-on-surface antialiased transition-colors duration-200">
+<body class="bg-surface dark:bg-[#0b1320] font-sans text-on-surface dark:text-[#f1f5f9] antialiased">
   
   <!-- Left Navigation Sidebar -->
   <aside id="admin-sidebar" class="fixed left-0 top-0 h-full w-64 bg-surface-container-low border-r border-surface-container-high z-50 flex flex-col justify-between py-6 px-4 transition-transform duration-300 -translate-x-full lg:translate-x-0">
@@ -1824,45 +1814,6 @@
         loadFAQs();
       });
     })();
-
-    // Color theme logic
-    function applyTheme(theme) {
-      const icon = document.getElementById('theme-toggle-icon');
-      if (theme === 'dark') {
-        document.documentElement.classList.add('dark');
-        if (icon) {
-          icon.textContent = 'light_mode';
-          icon.classList.add('text-tertiary-fixed');
-        }
-      } else {
-        document.documentElement.classList.remove('dark');
-        if (icon) {
-          icon.textContent = 'dark_mode';
-          icon.classList.remove('text-tertiary-fixed');
-        }
-      }
-    }
-
-    function toggleTheme() {
-      const current = localStorage.getItem('collegehub-theme') || (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
-      const newTheme = current === 'dark' ? 'light' : 'dark';
-      localStorage.setItem('collegehub-theme', newTheme);
-      applyTheme(newTheme);
-      window.dispatchEvent(new CustomEvent('themechange', { detail: { theme: newTheme } }));
-    }
-
-    (function initTheme() {
-      const saved = localStorage.getItem('collegehub-theme');
-      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      const theme = saved || (prefersDark ? 'dark' : 'light');
-      applyTheme(theme);
-    })();
-
-    window.addEventListener('storage', function(e) {
-      if (e.key === 'collegehub-theme') {
-        applyTheme(e.newValue || 'light');
-      }
-    });
   </script>
 
   <!-- Interactive Modal Dialog: Batch Details Inspection -->

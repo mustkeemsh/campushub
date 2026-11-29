@@ -322,22 +322,20 @@ Cutoffs fluctuate annually based on applicant volume and seat matrix.`
     }
   }
 
-  // 6. Theme Engine
+  // 6. Theme Engine (delegates to unified CollegeHubTheme when loaded)
   function applyTheme(theme) {
-    const isDark = (theme === 'dark');
-    if (isDark) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
+    if (typeof window !== 'undefined' && window.CollegeHubTheme && typeof window.CollegeHubTheme.applyTheme === 'function') {
+      return window.CollegeHubTheme.applyTheme(theme);
     }
+    const isDark = (theme === 'dark');
+    document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
 
-    // Update all theme toggle icons across the page
     const icons = document.querySelectorAll('#theme-toggle-icon, #themeToggleIcon, .theme-toggle-icon');
     icons.forEach(icon => {
       icon.textContent = isDark ? 'light_mode' : 'dark_mode';
     });
 
-    // Also update any material icons inside theme toggle buttons
     const btns = document.querySelectorAll('#theme-toggle-btn, #themeToggleBtn, [aria-label*="Theme" i], [title*="Light/Dark" i]');
     btns.forEach(btn => {
       const matIcon = btn.querySelector('.material-symbols-outlined');
@@ -348,6 +346,9 @@ Cutoffs fluctuate annually based on applicant volume and seat matrix.`
   }
 
   function toggleTheme() {
+    if (typeof window !== 'undefined' && window.CollegeHubTheme && typeof window.CollegeHubTheme.toggleTheme === 'function') {
+      return window.CollegeHubTheme.toggleTheme();
+    }
     const current = localStorage.getItem(THEME_STORAGE_KEY) ||
       (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
     const newTheme = current === 'dark' ? 'light' : 'dark';
@@ -359,14 +360,16 @@ Cutoffs fluctuate annually based on applicant volume and seat matrix.`
   }
 
   function bindThemeButtons() {
+    if (typeof window !== 'undefined' && window.CollegeHubTheme && typeof window.CollegeHubTheme.bindButtons === 'function') {
+      window.CollegeHubTheme.bindButtons();
+      return;
+    }
     const selector = '#theme-toggle-btn, #themeToggleBtn, [aria-label*="Theme" i], [title*="Light/Dark" i], .theme-toggle-btn';
     const buttons = document.querySelectorAll(selector);
     buttons.forEach(btn => {
-      // Avoid duplicate binding
       if (!btn.dataset.themeBound) {
         btn.dataset.themeBound = 'true';
         btn.addEventListener('click', function (e) {
-          // If button already has inline onclick="toggleTheme()", let it run; otherwise trigger toggleTheme
           if (!btn.getAttribute('onclick') || !btn.getAttribute('onclick').includes('toggleTheme')) {
             e.preventDefault();
             toggleTheme();
@@ -377,6 +380,10 @@ Cutoffs fluctuate annually based on applicant volume and seat matrix.`
   }
 
   function initTheme() {
+    if (typeof window !== 'undefined' && window.CollegeHubTheme) {
+      window.CollegeHubTheme.bindButtons();
+      return;
+    }
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
     const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
     const theme = saved || (prefersDark ? 'dark' : 'light');
@@ -444,8 +451,8 @@ Cutoffs fluctuate annually based on applicant volume and seat matrix.`
     };
   }
 
-  // Expose toggleTheme and applyTheme to window for inline onclick handlers
-  if (typeof window !== 'undefined') {
+  // Expose toggleTheme and applyTheme to window only if unified theme-manager isn't loaded yet
+  if (typeof window !== 'undefined' && !window.CollegeHubTheme) {
     window.toggleTheme = toggleTheme;
     window.applyTheme = applyTheme;
   }
