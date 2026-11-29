@@ -260,13 +260,15 @@ def send_test_notification():
         reference_id=f"test-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}",
     )
 
-    msg = (
-        f"Test notification & important dates reminder delivered to {email}!"
-        if mail_status == 'sent'
-        else f"Email alert generated & logged for {email} (SMTP credentials not yet set in environment)."
-    )
+    if mail_status == 'sent':
+        msg = f"Test notification & important dates reminder delivered to {email}!"
+    elif mail_status == 'failed':
+        msg = f"SMTP delivery failed for {email}: {detail}"
+    else:
+        msg = f"Email alert generated & logged for {email} (SMTP credentials not yet set in environment)."
+
     return jsonify({
-        "status": "success",
+        "status": "success" if mail_status != 'failed' else "error",
         "delivery_status": mail_status,
         "smtp_configured": is_smtp_configured(),
         "message": msg,
@@ -277,7 +279,7 @@ def send_test_notification():
             "subject": subject,
             "text": text_body,
         }
-    }), 200
+    }), 200 if mail_status != 'failed' else 502
 
 
 @notifications_bp.route('/api/notifications/unsubscribe', methods=['GET'])

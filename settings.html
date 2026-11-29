@@ -1385,25 +1385,25 @@
           })
         });
         const data = await resp.json();
-        if (resp.ok && data.status === 'success') {
-          _updateSmtpBadge(Boolean(data.smtp_configured));
-          showToast(data.message || 'Notification processed!');
-          const box = document.getElementById('notifPreviewBox');
-          const hdr = document.getElementById('notifPreviewHeader');
-          const body = document.getElementById('notifPreviewBody');
-          if (box && hdr && body && data.preview) {
-            hdr.textContent = data.smtp_configured
-              ? `Delivered to ${data.preview.to}: ${data.preview.subject}`
-              : `Email Preview (Configure SMTP_USER & SMTP_PASSWORD in .env/Vercel for live inbox delivery)`;
-            body.textContent = `Subject: ${data.preview.subject}\n\n${data.preview.text}`;
-            box.classList.remove('hidden');
+        _updateSmtpBadge(Boolean(data.smtp_configured));
+        showToast(data.message || 'Notification processed!');
+        const box = document.getElementById('notifPreviewBox');
+        const hdr = document.getElementById('notifPreviewHeader');
+        const body = document.getElementById('notifPreviewBody');
+        if (box && hdr && body && data.preview) {
+          if (data.delivery_status === 'sent') {
+            hdr.textContent = `Delivered to ${data.preview.to}: ${data.preview.subject}`;
+          } else if (data.delivery_status === 'failed') {
+            hdr.textContent = `SMTP Error: ${data.detail || 'Check SMTP_USER / SMTP_PASSWORD'}`;
+          } else {
+            hdr.textContent = `Preview Mode (Set SMTP_USER & SMTP_PASSWORD in Vercel/.env & redeploy for live inbox delivery)`;
           }
-          const infoEl = document.getElementById('notifLastDispatchInfo');
-          if (infoEl && data.preview) {
-            infoEl.textContent = `Last alert (${data.delivery_status}): "${data.preview.subject}"`;
-          }
-        } else {
-          showToast(data.message || 'Unable to send test email.');
+          body.textContent = `Subject: ${data.preview.subject}\n\n${data.preview.text}`;
+          box.classList.remove('hidden');
+        }
+        const infoEl = document.getElementById('notifLastDispatchInfo');
+        if (infoEl && data.preview) {
+          infoEl.textContent = `Last alert (${data.delivery_status || 'error'}): "${data.preview.subject}"`;
         }
       } catch (e) {
         showToast('Network error sending test email.');

@@ -1,4 +1,5 @@
 import html
+import os
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -6,9 +7,22 @@ from urllib.parse import quote
 from config import Config
 
 
+def _get_smtp_credentials():
+    """Return normalized SMTP credentials from Config or live environment."""
+    smtp_user = (Config.SMTP_USER or os.getenv('SMTP_USER', '')).strip()
+    smtp_pass = (Config.SMTP_PASSWORD or os.getenv('SMTP_PASSWORD', '')).strip()
+    smtp_server = (Config.SMTP_SERVER or os.getenv('SMTP_SERVER', 'smtp.gmail.com')).strip() or 'smtp.gmail.com'
+    smtp_port = Config.SMTP_PORT or int(os.getenv('SMTP_PORT', '587') or '587')
+    # Google App Passwords are displayed in 4-character groups separated by spaces
+    if 'gmail' in smtp_server.lower() and smtp_pass:
+        smtp_pass = smtp_pass.replace(' ', '')
+    return smtp_user, smtp_pass, smtp_server, smtp_port
+
+
 def is_smtp_configured():
     """Return True if SMTP sender credentials are configured."""
-    return bool(Config.SMTP_USER and Config.SMTP_PASSWORD)
+    smtp_user, smtp_pass, _, _ = _get_smtp_credentials()
+    return bool(smtp_user and smtp_pass)
 
 
 def send_email(to_email, subject, text_content, html_content=None):
@@ -16,10 +30,7 @@ def send_email(to_email, subject, text_content, html_content=None):
     Dispatch a transactional or notification email via configured SMTP server.
     Returns (sent: bool, status_message: str).
     """
-    smtp_user = Config.SMTP_USER
-    smtp_pass = Config.SMTP_PASSWORD
-    smtp_server = Config.SMTP_SERVER or 'smtp.gmail.com'
-    smtp_port = Config.SMTP_PORT or 587
+    smtp_user, smtp_pass, smtp_server, smtp_port = _get_smtp_credentials()
 
     if not smtp_user or not smtp_pass:
         return False, "SMTP credentials (SMTP_USER/SMTP_PASSWORD) are not configured."
