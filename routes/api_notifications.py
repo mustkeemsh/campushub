@@ -172,7 +172,8 @@ def get_preferences():
         }), 200
 
     prefs = db.get_notification_preferences(email)
-    recent_logs = db.list_email_dispatch_logs(recipient_email=email, limit=15)
+    is_owner = bool(session.get('admin_logged_in') or (session.get('user_logged_in') and (session.get('user_email') or '').lower() == email))
+    recent_logs = db.list_email_dispatch_logs(recipient_email=email, limit=15) if is_owner else []
     return jsonify({
         "status": "success",
         "preferences": prefs,

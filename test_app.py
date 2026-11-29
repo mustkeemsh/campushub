@@ -1643,6 +1643,59 @@ class TestCollegeHub(unittest.TestCase):
         self.assertFalse(prefs_after['email_updates_enabled'])
         self.assertFalse(prefs_after['deadline_reminders_enabled'])
 
+    def test_30_guest_privacy_and_auth_guards(self):
+        """Logged-out / guest visitors must not access user data and protected pages must be guest-gated."""
+        with self.client.session_transaction() as sess:
+            sess.clear()
+
+        # Backend profile endpoints reject unauthenticated requests
+        res_me = self.client.get('/api/auth/me')
+        self.assertEqual(res_me.status_code, 200)
+        me_data = json.loads(res_me.data)
+        self.assertFalse(me_data['logged_in'])
+        self.assertIsNone(me_data['user'])
+
+        self.assertEqual(self.client.get('/api/user/profile').status_code, 401)
+        self.assertEqual(
+            self.client.get('/api/user/profile?email=mustkeem.shaikh@example.com').status_code,
+            401,
+        )
+        res_post = self.client.post(
+            '/api/user/profile',
+            json={'email': 'mustkeem.shaikh@example.com', 'name': 'Unauthorized'},
+        )
+        self.assertEqual(res_post.status_code, 401)
+
+        # Unauthenticated notification preference check hides recent dispatch logs
+        res_prefs = self.client.get('/api/notifications/preferences?email=mustkeem.shaikh@example.com')
+        self.assertEqual(res_prefs.status_code, 200)
+        self.assertEqual(json.loads(res_prefs.data).get('recent_logs'), [])
+
+        # Protected pages remain 200 for compatibility while shipping pre-paint guest-gated hides & Guest defaults
+        for path in ('/settings', '/profile', '/saved'):
+            res_page = self.client.get(path)
+            self.assertEqual(res_page.status_code, 200, f'{path} failed to load')
+            html = res_page.data.decode('utf-8')
+            self.assertIn('guest-gated', html)
+            self.assertIn('Guest User', html)
+            self.assertNotIn('>Student Profile<', html)
+            self.assertNotIn('#CH-2025-0001', html)
+
+        # Public pages default header pill to Guest User and login/signin offer Continue as Guest
+        for path in ('/', '/recommendations', '/faqs', '/about'):
+            html = self.client.get(path).data.decode('utf-8')
+            self.assertIn('Guest User', html)
+            self.assertNotIn('>Student Profile<', html)
+
+        for auth_path in ('/login', '/signin'):
+            html = self.client.get(auth_path).data.decode('utf-8')
+            self.assertIn('Continue as Guest', html)
+
+        js_src = self.client.get('/assets/js/auth-session.js').data.decode('utf-8')
+        self.assertIn('enforceGuestAccessGate', js_src)
+        self.assertIn('Guest User', js_src)
+        self.assertIn('Guest Session', js_src)
+
 
 if __name__ == '__main__':
     unittest.main()

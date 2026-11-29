@@ -631,41 +631,52 @@ const CollegeHubAuth = (function () {
       });
     } else {
       document.querySelectorAll('[data-user-name]').forEach(el => {
-        el.textContent = 'Student Profile';
+        el.textContent = 'Guest User';
       });
 
       document.querySelectorAll('[data-user-email]').forEach(el => {
-        el.textContent = 'student@example.com';
+        el.textContent = 'Not signed in';
       });
 
       document.querySelectorAll('[data-user-initials]').forEach(el => {
-        el.textContent = 'ST';
+        el.textContent = 'G';
       });
 
       document.querySelectorAll('[data-user-id]').forEach(el => {
-        el.textContent = '#CH-2025-0001';
+        el.textContent = 'Guest Session';
       });
 
       document.querySelectorAll('[data-user-role]').forEach(el => {
-        el.textContent = 'Student Candidate';
+        el.textContent = 'Sign In';
       });
 
       document.querySelectorAll('[data-user-phone]').forEach(el => {
-        el.textContent = 'Phone not added';
+        el.textContent = 'Not signed in';
       });
 
       document.querySelectorAll('[data-user-domicile]').forEach(el => {
-        el.textContent = 'Maharashtra (Home State Quota)';
+        el.textContent = 'Not set';
       });
 
       document.querySelectorAll('[data-user-legal-name]').forEach(el => {
-        el.textContent = 'Student Candidate';
+        el.textContent = 'Guest User';
       });
 
       document.querySelectorAll('[data-user-address]').forEach(el => {
         el.textContent = '';
       });
     }
+
+    document.querySelectorAll('[data-auth-only]').forEach(el => {
+      el.classList.toggle('hidden', !(logged && user));
+    });
+
+    document.querySelectorAll('[data-guest-only]').forEach(el => {
+      el.classList.toggle('hidden', !!(logged && user));
+    });
+
+    updateHeaderProfilePills(!!(logged && user));
+    enforceGuestAccessGate(!!(logged && user));
 
     // Update header login/join buttons or profile capsules
     document.querySelectorAll('.auth-trigger-btn').forEach(btn => {
@@ -677,6 +688,109 @@ const CollegeHubAuth = (function () {
         btn.onclick = () => openAuthModal('login');
       }
     });
+  }
+
+  function updateHeaderProfilePills(isAuthenticated) {
+    document.querySelectorAll('a[data-profile-pill], header a[href="settings.html"], header a[href="/settings"], header a[href="/login"]').forEach(link => {
+      if (!link.querySelector('[data-user-initials]') && !link.hasAttribute('data-profile-pill')) return;
+      if (!link.hasAttribute('data-auth-href')) {
+        const currentHref = link.getAttribute('href') || 'settings.html';
+        link.setAttribute('data-auth-href', currentHref === '/login' || currentHref === 'login.html' ? 'settings.html' : currentHref);
+      }
+      if (isAuthenticated) {
+        link.setAttribute('href', link.getAttribute('data-auth-href') || 'settings.html');
+        link.setAttribute('title', 'Account Settings');
+        link.onclick = null;
+      } else {
+        link.setAttribute('href', '/login');
+        link.setAttribute('title', 'Sign In or Continue as Guest');
+        link.onclick = (e) => {
+          e.preventDefault();
+          openAuthModal('login');
+        };
+      }
+    });
+  }
+
+  const PROTECTED_PATHS = ['/profile', '/profile.html', '/settings', '/settings.html', '/saved', '/saved.html'];
+
+  function isProtectedPath() {
+    const path = (window.location.pathname || '/').replace(/\/+$/, '').toLowerCase() || '/';
+    return PROTECTED_PATHS.includes(path);
+  }
+
+  function createGuestGateCard() {
+    const wrapper = document.createElement('section');
+    wrapper.id = 'collegehub-guest-gate';
+    wrapper.className = 'max-w-2xl mx-auto my-12 px-4 sm:px-6';
+    wrapper.innerHTML = `
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-6 sm:p-8 text-center">
+        <div class="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400">
+          <span class="material-symbols-outlined text-3xl">lock</span>
+        </div>
+        <span class="inline-flex items-center gap-1.5 rounded-full bg-slate-100 dark:bg-slate-800 px-3 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 mb-3">
+          <span class="h-1.5 w-1.5 rounded-full bg-amber-500"></span>
+          Guest Mode Active
+        </span>
+        <h1 class="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-2">
+          Sign in to access your Student Account
+        </h1>
+        <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed mb-6">
+          Student dossier details, saved chats, and account settings are private. Sign in to view your account, or continue as a Guest to use public tools.
+        </p>
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
+          <button type="button" data-guest-signin class="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-5 py-2.5 text-sm transition-colors shadow-sm">
+            <span class="material-symbols-outlined text-lg">login</span>
+            Sign In / Continue with Google
+          </button>
+          <a href="/signup" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold px-5 py-2.5 text-sm transition-colors">
+            Create Free Account
+          </a>
+        </div>
+        <div class="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-center gap-4 text-xs font-semibold">
+          <a href="/recommendations" data-continue-guest class="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:underline">
+            <span>Continue as Guest &rarr; College Predictor</span>
+          </a>
+          <span class="text-slate-300 dark:text-slate-700">&bull;</span>
+          <a href="/" data-continue-guest class="text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:underline">
+            Browse Home
+          </a>
+        </div>
+      </div>
+    `;
+    const signInBtn = wrapper.querySelector('[data-guest-signin]');
+    if (signInBtn) {
+      signInBtn.addEventListener('click', () => openAuthModal('login'));
+    }
+    wrapper.querySelectorAll('[data-continue-guest]').forEach(el => {
+      el.addEventListener('click', () => {
+        try { sessionStorage.setItem('collegehub_auth_dismissed', 'true'); } catch (_) {}
+      });
+    });
+    return wrapper;
+  }
+
+  function enforceGuestAccessGate(isAuthenticated) {
+    if (!isProtectedPath()) return;
+    const mains = document.querySelectorAll('main');
+    const existingGate = document.getElementById('collegehub-guest-gate');
+    if (isAuthenticated) {
+      document.documentElement.classList.remove('guest-gated');
+      mains.forEach(m => m.classList.remove('hidden'));
+      if (existingGate) existingGate.remove();
+      return;
+    }
+    document.documentElement.classList.add('guest-gated');
+    mains.forEach(m => m.classList.add('hidden'));
+    if (!existingGate) {
+      const gate = createGuestGateCard();
+      const header = document.querySelector('header');
+      if (header && header.parentNode) {
+        header.parentNode.insertBefore(gate, header.nextSibling);
+      } else if (document.body) {
+        document.body.prepend(gate);
+      }
+    }
   }
 
   /* ==========================================================================
@@ -910,20 +1024,49 @@ const CollegeHubAuth = (function () {
     window.location.href = '/reset-password';
   }
 
+  function clearLocalAuthCache() {
+    try {
+      localStorage.removeItem('collegehub_user');
+      localStorage.removeItem('collegehub_logged_in');
+    } catch (_) {}
+    updateDOM();
+  }
+
   async function fetchProfile() {
     try {
-      const resp = await fetch('/api/user/profile');
+      const resp = await fetch('/api/user/profile', { credentials: 'same-origin' });
       if (resp.ok) {
         const data = await resp.json();
         if (data.status === 'success' && data.user) {
           setUser(data.user);
+          updateDOM();
           return data.user;
         }
+      } else if (resp.status === 401) {
+        clearLocalAuthCache();
+        return null;
       }
     } catch (e) {
       console.warn('Error fetching user profile:', e);
     }
     return getUser();
+  }
+
+  async function syncServerAuthState() {
+    try {
+      const resp = await fetch('/api/auth/me', { credentials: 'same-origin' });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data.logged_in && data.user) {
+        setUser(data.user);
+        updateDOM();
+        await fetchProfile();
+      } else if (isLoggedIn()) {
+        clearLocalAuthCache();
+      }
+    } catch (e) {
+      console.warn('Error syncing auth state:', e);
+    }
   }
 
   function init() {
@@ -938,6 +1081,8 @@ const CollegeHubAuth = (function () {
     updateDOM();
     if (isLoggedIn()) {
       fetchProfile();
+    } else {
+      syncServerAuthState();
     }
     injectAuthModal();
     injectForgotPasswordModal();

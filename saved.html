@@ -4,6 +4,16 @@
   <meta charset="utf-8">
   <meta content="width=device-width, initial-scale=1.0" name="viewport">
   <title>CollegeHub - Saved FAQs &amp; Counselor Chats</title>
+  <style>.guest-gated main { display: none !important; }</style>
+  <script>
+    try {
+      if (localStorage.getItem('collegehub_logged_in') !== 'true') {
+        document.documentElement.classList.add('guest-gated');
+      }
+    } catch (_) {
+      document.documentElement.classList.add('guest-gated');
+    }
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -133,13 +143,13 @@
         </a>
 
         <!-- User profile pill -->
-        <a href="settings.html" class="flex items-center gap-2 pl-2 rounded-full focus:outline-none" title="Account Settings">
+        <a href="/login" data-profile-pill class="flex items-center gap-2 pl-2 rounded-full focus:outline-none" title="Sign In or Continue as Guest">
           <div data-user-initials class="w-9 h-9 rounded-full bg-secondary-container dark:bg-teal-950 text-on-secondary-container dark:text-teal-300 flex items-center justify-center font-bold text-xs ring-2 ring-secondary/30 dark:ring-teal-500/30">
-            ST
+            G
           </div>
           <div class="hidden xl:flex flex-col text-left">
-            <span data-user-name class="text-xs font-bold text-on-surface dark:text-white">Student Profile</span>
-            <span data-user-role class="text-[10px] text-on-surface-variant dark:text-slate-400">Applicant Active</span>
+            <span data-user-name class="text-xs font-bold text-on-surface dark:text-white">Guest User</span>
+            <span data-user-role class="text-[10px] text-on-surface-variant dark:text-slate-400">Sign In</span>
           </div>
         </a>
       </div>

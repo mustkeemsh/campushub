@@ -457,13 +457,13 @@ def get_current_user():
 @auth_bp.route('/api/user/profile', methods=['GET'])
 @auth_bp.route('/api/auth/profile', methods=['GET'])
 def get_user_profile_endpoint():
-    """Retrieve full persistent user profile, merging session and stored attributes."""
+    """Retrieve full persistent user profile for the authenticated session user."""
     user = session.get('user')
-    email = session.get('user_email') or (user or {}).get('email')
-    if not email:
-        email = request.args.get('email', '').strip().lower()
+    if not session.get('user_logged_in') or not user:
+        return jsonify({"status": "error", "message": "Authentication required to view profile."}), 401
 
-    if not email and not user:
+    email = session.get('user_email') or user.get('email')
+    if not email:
         return jsonify({"status": "error", "message": "Authentication required to view profile."}), 401
 
     saved = get_user_profile(email) or {}
@@ -506,12 +506,12 @@ def get_user_profile_endpoint():
 @auth_bp.route('/api/user/profile', methods=['POST', 'PUT'])
 @auth_bp.route('/api/auth/profile', methods=['POST', 'PUT'])
 def update_user_profile_endpoint():
-    """Update user profile fields and persist permanently across relogins and restarts."""
-    data = request.get_json(silent=True) or {}
+    """Update user profile fields for the authenticated user and persist permanently."""
+    if not session.get('user_logged_in') or not session.get('user'):
+        return jsonify({"status": "error", "message": "Authentication required to update profile."}), 401
 
+    data = request.get_json(silent=True) or {}
     email = session.get('user_email') or (session.get('user') or {}).get('email')
-    if not email:
-        email = data.get('email', '').strip().lower()
 
     if not email or '@' not in email:
         return jsonify({"status": "error", "message": "Valid email address is required to update profile."}), 400
