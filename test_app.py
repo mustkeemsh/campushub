@@ -1587,6 +1587,9 @@ class TestCollegeHub(unittest.TestCase):
             'username': Config.ADMIN_USERNAME,
             'password': Config.ADMIN_PASSWORD
         })
+        res_overview = self.client.get('/api/admin/notifications/overview')
+        self.assertEqual(res_overview.status_code, 200)
+        self.assertIn('smtp_sender', json.loads(res_overview.data))
         tomorrow = (datetime.utcnow().date() + timedelta(days=1)).isoformat()
         res_date = self.client.post('/api/admin/notifications/dates', json={
             'title': 'Urgent CAP Choice Lock',

@@ -1,6 +1,7 @@
 import os
 from datetime import datetime
 from flask import Blueprint, request, jsonify, session, render_template_string
+from config import Config
 from database import db
 from routes.api_admin import admin_required
 from routes.email_service import (
@@ -353,7 +354,7 @@ def admin_notifications_overview():
     return jsonify({
         "status": "success",
         "smtp_configured": is_smtp_configured(),
-        "smtp_sender": Config.SMTP_USER or "",
+        "smtp_sender": (Config.SMTP_USER or os.getenv('SMTP_USER', '')).strip(),
         "subscribers": db.list_notification_subscribers(),
         "important_dates": db.list_important_dates(active_only=False),
         "latest_updates": db.list_latest_updates(limit=25),
