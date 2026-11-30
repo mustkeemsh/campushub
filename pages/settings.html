@@ -572,10 +572,30 @@
                 <p class="text-xs text-on-surface-variant dark:text-slate-400">Receive email updates on CAP cutoffs and automated reminders before important admission deadlines.</p>
               </div>
             </div>
-            <span id="smtpStatusBadge" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-surface-container dark:bg-slate-800 text-on-surface-variant dark:text-slate-300 border border-outline-variant/30 dark:border-slate-700 shrink-0">
-              <span class="w-2 h-2 rounded-full bg-amber-500"></span>
-              Checking Mailer...
+            <span id="smtpStatusBadge" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shrink-0">
+              <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+              Notifications Enabled
             </span>
+          </div>
+
+          <!-- Master Notification Switch Bar -->
+          <div class="flex items-center justify-between p-3.5 rounded-2xl bg-secondary/10 dark:bg-emerald-950/30 border border-secondary/20 dark:border-emerald-800/40">
+            <div class="flex items-center gap-3">
+              <div class="w-9 h-9 rounded-xl bg-secondary text-white flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-xl">notifications_active</span>
+              </div>
+              <div>
+                <h3 class="font-bold text-primary dark:text-white text-xs">Email Notifications Status</h3>
+                <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Master control to turn all automated cutoff alerts and date reminder emails ON or OFF.</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <span id="notifMasterLabel" class="text-xs font-bold text-emerald-600 dark:text-emerald-400">Enabled</span>
+              <label class="relative inline-flex items-center cursor-pointer">
+                <input id="notifMasterToggle" type="checkbox" checked class="sr-only peer" onchange="toggleMasterNotifications(this.checked)">
+                <div class="w-11 h-6 bg-slate-200 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-secondary dark:peer-checked:bg-teal-600"></div>
+              </label>
+            </div>
           </div>
 
           <!-- Email Address & Reminder Window Bar -->
@@ -608,7 +628,7 @@
                 <h3 class="font-bold text-primary dark:text-white">Latest Admissions Updates &amp; CAP Cutoff Alerts</h3>
                 <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Receive email broadcasts whenever new merit lists, CAP rounds, or cutoff updates are published.</p>
               </div>
-              <input id="notifToggleUpdates" type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="saveNotificationPreferences()">
+              <input id="notifToggleUpdates" type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="_updateNotificationStatusBadge(); saveNotificationPreferences();">
             </div>
 
             <!-- Alert 2 -->
@@ -617,7 +637,7 @@
                 <h3 class="font-bold text-primary dark:text-white">Important Dates &amp; Deadline Reminders</h3>
                 <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Automatic reminder emails before option locking, document verification, and reporting deadlines.</p>
               </div>
-              <input id="notifToggleDeadlines" type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="saveNotificationPreferences()">
+              <input id="notifToggleDeadlines" type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="_updateNotificationStatusBadge(); saveNotificationPreferences();">
             </div>
 
             <!-- Alert 3 -->
@@ -626,7 +646,7 @@
                 <h3 class="font-bold text-primary dark:text-white">Counselor Direct Messages &amp; Verification Notices</h3>
                 <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Email notices for document deficiency alerts and 1-on-1 counselor schedule updates.</p>
               </div>
-              <input id="notifToggleCounselor" type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="saveNotificationPreferences()">
+              <input id="notifToggleCounselor" type="checkbox" checked class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="_updateNotificationStatusBadge(); saveNotificationPreferences();">
             </div>
 
             <!-- Alert 4 -->
@@ -635,7 +655,7 @@
                 <h3 class="font-bold text-primary dark:text-white">Weekly Admissions Tips &amp; Scholarship Digest</h3>
                 <p class="text-[11px] text-on-surface-variant dark:text-slate-400">Curated weekly email digest with MahaDBT scholarship deadlines and counseling strategies.</p>
               </div>
-              <input id="notifToggleWeekly" type="checkbox" class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="saveNotificationPreferences()">
+              <input id="notifToggleWeekly" type="checkbox" class="w-5 h-5 accent-secondary cursor-pointer shrink-0" onchange="_updateNotificationStatusBadge(); saveNotificationPreferences();">
             </div>
           </div>
 
@@ -1184,16 +1204,51 @@
     }
 
     // Email Notification & Deadline Reminder Preferences
-    function _updateSmtpBadge(smtpConfigured) {
+    function _updateNotificationStatusBadge() {
       const badge = document.getElementById('smtpStatusBadge');
-      if (!badge) return;
-      if (smtpConfigured) {
-        badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shrink-0';
-        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500"></span>Live SMTP Active';
-      } else {
-        badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 shrink-0';
-        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500"></span>Preview Mode (Set SMTP_USER/PASS)';
+      const masterToggle = document.getElementById('notifMasterToggle');
+      const masterLabel = document.getElementById('notifMasterLabel');
+      const t1 = document.getElementById('notifToggleUpdates');
+      const t2 = document.getElementById('notifToggleDeadlines');
+      const t3 = document.getElementById('notifToggleCounselor');
+      const t4 = document.getElementById('notifToggleWeekly');
+
+      const isAnyActive = Boolean((t1 && t1.checked) || (t2 && t2.checked) || (t3 && t3.checked) || (t4 && t4.checked));
+
+      if (badge) {
+        if (isAnyActive) {
+          badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shrink-0';
+          badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500"></span>Notifications Enabled';
+        } else {
+          badge.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-surface-container dark:bg-slate-800 text-on-surface-variant dark:text-slate-400 border border-outline-variant/30 dark:border-slate-700 shrink-0';
+          badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-slate-400"></span>Notifications Disabled';
+        }
       }
+
+      if (masterToggle) masterToggle.checked = isAnyActive;
+      if (masterLabel) {
+        masterLabel.textContent = isAnyActive ? 'Enabled' : 'Disabled';
+        masterLabel.className = isAnyActive ? 'text-xs font-bold text-emerald-600 dark:text-emerald-400' : 'text-xs font-bold text-slate-400';
+      }
+    }
+
+    function _updateSmtpBadge(smtpConfigured) {
+      _updateNotificationStatusBadge();
+    }
+
+    function toggleMasterNotifications(enable) {
+      const t1 = document.getElementById('notifToggleUpdates');
+      const t2 = document.getElementById('notifToggleDeadlines');
+      const t3 = document.getElementById('notifToggleCounselor');
+      const t4 = document.getElementById('notifToggleWeekly');
+
+      if (t1) t1.checked = Boolean(enable);
+      if (t2) t2.checked = Boolean(enable);
+      if (t3) t3.checked = Boolean(enable);
+      if (t4) t4.checked = false;
+
+      _updateNotificationStatusBadge();
+      saveNotificationPreferences(enable);
     }
 
     function _getNotifEmailValue() {
@@ -1224,6 +1279,7 @@
         if (t3) t3.checked = p.counselor_reminders_enabled !== false;
         if (t4) t4.checked = Boolean(p.weekly_digest_enabled);
         if (lead && p.reminder_days_before) lead.value = String(p.reminder_days_before);
+        _updateNotificationStatusBadge();
 
         const infoEl = document.getElementById('notifLastDispatchInfo');
         if (infoEl && data.recent_logs && data.recent_logs.length > 0) {
@@ -1261,7 +1317,7 @@
         });
         const data = await resp.json();
         if (resp.ok && data.status === 'success') {
-          _updateSmtpBadge(Boolean(data.smtp_configured));
+          _updateNotificationStatusBadge();
           showToast(sendWelcome ? `Email alerts enabled for ${email}!` : 'Email alert preferences saved.');
         } else {
           showToast(data.message || 'Could not save alert preferences.');
@@ -1298,7 +1354,7 @@
           })
         });
         const data = await resp.json();
-        _updateSmtpBadge(Boolean(data.smtp_configured));
+        _updateNotificationStatusBadge();
         showToast(data.message || 'Notification processed!');
         const box = document.getElementById('notifPreviewBox');
         const hdr = document.getElementById('notifPreviewHeader');
@@ -1307,9 +1363,9 @@
           if (data.delivery_status === 'sent') {
             hdr.textContent = `Delivered to ${data.preview.to}: ${data.preview.subject}`;
           } else if (data.delivery_status === 'failed') {
-            hdr.textContent = `SMTP Error: ${data.detail || 'Check SMTP_USER / SMTP_PASSWORD'}`;
+            hdr.textContent = `Email Alert Notice: Delivery temporarily unavailable`;
           } else {
-            hdr.textContent = `Preview Mode (Set SMTP_USER & SMTP_PASSWORD in Vercel/.env & redeploy for live inbox delivery)`;
+            hdr.textContent = `Notification Summary`;
           }
           body.textContent = `Subject: ${data.preview.subject}\n\n${data.preview.text}`;
           box.classList.remove('hidden');
