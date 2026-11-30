@@ -820,8 +820,9 @@
               <div class="min-w-0">
                 <div class="font-bold text-on-surface truncate">${_esc(l.subject)}</div>
                 <div class="text-[11px] text-on-surface-variant truncate">To: ${_esc(l.recipient_email)} &bull; ${_esc(l.notification_type)}</div>
+                ${l.detail ? `<div class="text-[10px] text-on-surface-variant/80 truncate">${_esc(l.detail)}</div>` : ''}
               </div>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${l.status === 'sent' ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'}">${_esc(l.status)}</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${l.status === 'sent' ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : (l.status === 'failed' ? 'bg-red-500/20 text-red-700 dark:text-red-300' : 'bg-amber-500/20 text-amber-700 dark:text-amber-300')}">${_esc(l.status)}</span>
             </div>
           `).join('');
         }
@@ -857,7 +858,7 @@
         document.getElementById('upd-title-input').value = '';
         document.getElementById('upd-summary-input').value = '';
         const countMsg = sendEmail
-          ? `Sent: ${data.sent_count}, Preview logged: ${data.preview_count}.`
+          ? `Sent: ${data.sent_count || 0}, Preview: ${data.preview_count || 0}, Failed: ${data.failed_count || 0}.`
           : 'Saved to portal feed.';
         _notifyToast('Update Published', countMsg);
         loadAdminNotifications();
@@ -928,7 +929,7 @@
       if (resp.ok && data.status === 'success') {
         _notifyToast(
           'Reminders Processed',
-          `Sent: ${data.sent_count}, Preview: ${data.preview_count}, Already sent: ${data.skipped_count}`
+          `Sent: ${data.sent_count || 0}, Preview: ${data.preview_count || 0}, Failed: ${data.failed_count || 0}, Already sent: ${data.skipped_count || 0}`
         );
         loadAdminNotifications();
       } else {

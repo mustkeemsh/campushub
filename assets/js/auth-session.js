@@ -991,25 +991,45 @@ const CollegeHubAuth = (function () {
     }
 
     try {
+      let res = null;
       if (window.CollegeHubSupabaseAuth) {
-        const res = await window.CollegeHubSupabaseAuth.sendPasswordResetLink(email);
-        if (res && res.status === 'cooldown') {
-          if (alertBox) {
-            alertBox.className = 'mb-4 p-3 rounded-xl bg-error-container text-error text-xs font-semibold flex items-center gap-2';
-            alertBox.innerHTML = `<span class="material-symbols-outlined text-base shrink-0">hourglass_top</span><span>${res.message}</span>`;
-            alertBox.classList.remove('hidden');
-          }
-          return;
-        }
+        res = await window.CollegeHubSupabaseAuth.sendPasswordResetLink(email);
+      } else {
+        const resp = await fetch('/api/auth/forgot-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: email })
+        });
+        const data = await resp.json().catch(() => ({}));
+        res = (resp.ok && data.email_sent)
+          ? { status: 'success', message: data.message }
+          : { status: 'error', message: data.delivery_detail || data.smtp_notice || data.message || 'Unable to send reset email.' };
       }
 
-      // Transition to Step 2 generic confirmation
+      if (res && (res.status === 'cooldown' || res.status === 'error')) {
+        if (alertBox) {
+          alertBox.className = 'mb-4 p-3 rounded-xl bg-error-container text-error text-xs font-semibold flex items-center gap-2';
+          const iconName = res.status === 'cooldown' ? 'hourglass_top' : 'error';
+          alertBox.innerHTML = `<span class="material-symbols-outlined text-base shrink-0">${iconName}</span><span>${res.message}</span>`;
+          alertBox.classList.remove('hidden');
+        }
+        return;
+      }
+
+      if (alertBox) alertBox.classList.add('hidden');
+
+      // Transition to Step 2 confirmation
       document.getElementById('forgot-step-1')?.classList.add('hidden');
       document.getElementById('forgot-step-2')?.classList.remove('hidden');
       const disp = document.getElementById('display-target-email');
       if (disp) disp.textContent = email;
     } catch (err) {
       console.error('Send reset link error:', err);
+      if (alertBox) {
+        alertBox.className = 'mb-4 p-3 rounded-xl bg-error-container text-error text-xs font-semibold flex items-center gap-2';
+        alertBox.innerHTML = '<span class="material-symbols-outlined text-base shrink-0">error</span><span>Network error sending reset email. Please try again.</span>';
+        alertBox.classList.remove('hidden');
+      }
     } finally {
       if (btn) {
         btn.disabled = false;

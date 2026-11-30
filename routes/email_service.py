@@ -7,12 +7,19 @@ from urllib.parse import quote
 from config import Config
 
 
+def _env_bool(env_key, default_val):
+    raw = os.getenv(env_key)
+    if raw is not None and str(raw).strip() != '':
+        return str(raw).strip().lower() in ('true', '1', 'yes')
+    return bool(default_val)
+
+
 def _get_smtp_credentials():
     """Return normalized SMTP credentials from Config or live environment."""
-    smtp_user = (Config.SMTP_USER or os.getenv('SMTP_USER', '')).strip()
-    smtp_pass = (Config.SMTP_PASSWORD or os.getenv('SMTP_PASSWORD', '')).strip()
-    smtp_server = (Config.SMTP_SERVER or os.getenv('SMTP_SERVER', 'smtp.gmail.com')).strip() or 'smtp.gmail.com'
-    smtp_port = Config.SMTP_PORT or int(os.getenv('SMTP_PORT', '587') or '587')
+    smtp_user = (os.getenv('SMTP_USER') or Config.SMTP_USER or '').strip()
+    smtp_pass = (os.getenv('SMTP_PASSWORD') or Config.SMTP_PASSWORD or '').strip()
+    smtp_server = (os.getenv('SMTP_SERVER') or Config.SMTP_SERVER or 'smtp.gmail.com').strip() or 'smtp.gmail.com'
+    smtp_port = int(os.getenv('SMTP_PORT') or Config.SMTP_PORT or 587)
     # Google App Passwords are displayed in 4-character groups separated by spaces
     if 'gmail' in smtp_server.lower() and smtp_pass:
         smtp_pass = smtp_pass.replace(' ', '')
@@ -35,21 +42,25 @@ def send_email(to_email, subject, text_content, html_content=None):
     if not smtp_user or not smtp_pass:
         return False, "SMTP credentials (SMTP_USER/SMTP_PASSWORD) are not configured."
 
+    from_name = (os.getenv('SMTP_FROM_NAME') or Config.SMTP_FROM_NAME or 'CollegeHub Admissions').strip()
+    use_ssl = _env_bool('SMTP_USE_SSL', Config.SMTP_USE_SSL)
+    use_tls = _env_bool('SMTP_USE_TLS', Config.SMTP_USE_TLS)
+
     try:
         msg = MIMEMultipart('alternative')
         msg['Subject'] = subject
-        msg['From'] = f"{Config.SMTP_FROM_NAME} <{smtp_user}>"
+        msg['From'] = f"{from_name} <{smtp_user}>"
         msg['To'] = to_email
 
         msg.attach(MIMEText(text_content, 'plain', 'utf-8'))
         if html_content:
             msg.attach(MIMEText(html_content, 'html', 'utf-8'))
 
-        if Config.SMTP_USE_SSL or smtp_port == 465:
+        if use_ssl or smtp_port == 465:
             server = smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=12)
         else:
             server = smtplib.SMTP(smtp_server, smtp_port, timeout=12)
-            if Config.SMTP_USE_TLS:
+            if use_tls:
                 server.starttls()
 
         server.login(smtp_user, smtp_pass)
@@ -108,22 +119,31 @@ def _wrap_branded_email(header_subtitle, title, body_html, recipient_email="", b
 </html>"""
 
 
-def build_verification_code_email(code):
-    """Build text and HTML payload for 6-digit password reset verification email."""
+def build_verification_code_email(code, reset_url=None):
+    """Build text and HTML payload for password reset verification code and optional one-click reset link."""
     safe_code = html.escape(str(code))
-    subject = f"{code} is your CollegeHub verification code"
+    safe_url = html.escape(str(reset_url)) if reset_url else ""
+    subject = f"{code} is your CollegeHub password reset code"
+    link_text = f"\nOr click the link below to reset your password directly (valid for 15 minutes):\n    {reset_url}\n" if reset_url else ""
     text_content = f"""Hello,
 
 Your 6-digit verification code for resetting your CollegeHub account password is:
 
     {code}
-
-This code is valid for 10 minutes.
-If you did not request this verification code, please ignore this email.
+{link_text}
+This verification is valid for 10 minutes.
+If you did not request this password reset, please ignore this email.
 
 Best regards,
 CollegeHub Academic Admissions Team
 """
+    cta_html = (
+        f'<div style="text-align:center;margin-bottom:22px;">'
+        f'<a href="{safe_url}" style="display:inline-block;background:#0d9488;color:#ffffff !important;text-decoration:none;font-weight:700;font-size:14px;padding:12px 26px;border-radius:12px;">Reset Password Now &rarr;</a>'
+        f'</div>'
+        if reset_url
+        else ""
+    )
     html_content = f"""<!DOCTYPE html>
 <html>
 <head>
@@ -137,7 +157,7 @@ CollegeHub Academic Admissions Team
     .content {{ padding: 32px 28px; }}
     .title {{ font-size: 20px; font-weight: 700; color: #0f172a; margin-bottom: 12px; }}
     .text {{ font-size: 14px; color: #475569; line-height: 1.6; margin-bottom: 24px; }}
-    .otp-box {{ background: #f0fdfa; border: 2px dashed #0d9488; border-radius: 14px; padding: 20px; text-align: center; margin-bottom: 24px; }}
+    .otp-box {{ background: #f0fdfa; border: 2px dashed #0d9488; border-radius: 14px; padding: 20px; text-align: center; margin-bottom: 20px; }}
     .otp-label {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: #0d9488; margin-bottom: 6px; }}
     .otp-code {{ font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #004d4d; }}
     .otp-expiry {{ font-size: 12px; color: #0f766e; margin-top: 8px; font-weight: 600; }}
@@ -154,15 +174,16 @@ CollegeHub Academic Admissions Team
     <div class="content">
       <div class="title">Reset Account Password</div>
       <div class="text">
-        We received a request to reset your password. Please use the following 6-digit verification code to complete the verification process:
+        We received a request to reset your password. Use the button or 6-digit verification code below to set a new password:
       </div>
+      {cta_html}
       <div class="otp-box">
         <div class="otp-label">Verification Code</div>
         <div class="otp-code">{safe_code}</div>
         <div class="otp-expiry">&#9201; Valid for 10 minutes</div>
       </div>
       <div class="security-note">
-        <strong>Security Notice:</strong> Never share this code with anyone. CollegeHub counselors will never ask for your verification code. If you did not make this request, please disregard this email.
+        <strong>Security Notice:</strong> Never share this code or reset link with anyone. CollegeHub counselors will never ask for your verification code. If you did not make this request, please disregard this email.
       </div>
     </div>
     <div class="footer">

@@ -1,10 +1,10 @@
 import os
 from datetime import datetime
 from flask import Blueprint, request, jsonify, session, render_template_string
-from config import Config
 from database import db
 from routes.api_admin import admin_required
 from routes.email_service import (
+    _get_smtp_credentials,
     is_smtp_configured,
     send_email,
     build_update_notification_email,
@@ -88,7 +88,7 @@ def dispatch_due_date_reminders(base_url="", force=False):
                 continue
 
             ref_id = f"{d.get('id')}::{d.get('due_date')}"
-            if not force and db.has_dispatch_log(email, 'deadline_reminder', ref_id):
+            if not force and db.has_dispatch_log(email, 'deadline_reminder', ref_id, require_sent=is_smtp_configured()):
                 skipped_count += 1
                 continue
 
@@ -351,10 +351,11 @@ def cron_send_reminders():
 @admin_required
 def admin_notifications_overview():
     """Return subscribers, important dates, latest updates, and email dispatch logs."""
+    smtp_sender, _, _, _ = _get_smtp_credentials()
     return jsonify({
         "status": "success",
         "smtp_configured": is_smtp_configured(),
-        "smtp_sender": (Config.SMTP_USER or os.getenv('SMTP_USER', '')).strip(),
+        "smtp_sender": smtp_sender or "",
         "subscribers": db.list_notification_subscribers(),
         "important_dates": db.list_important_dates(active_only=False),
         "latest_updates": db.list_latest_updates(limit=25),

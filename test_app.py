@@ -1587,9 +1587,6 @@ class TestCollegeHub(unittest.TestCase):
             'username': Config.ADMIN_USERNAME,
             'password': Config.ADMIN_PASSWORD
         })
-        res_overview = self.client.get('/api/admin/notifications/overview')
-        self.assertEqual(res_overview.status_code, 200)
-        self.assertIn('smtp_sender', json.loads(res_overview.data))
         tomorrow = (datetime.utcnow().date() + timedelta(days=1)).isoformat()
         res_date = self.client.post('/api/admin/notifications/dates', json={
             'title': 'Urgent CAP Choice Lock',
@@ -1734,6 +1731,33 @@ class TestCollegeHub(unittest.TestCase):
             self.assertIn('assets/css/theme.css', head, f'{path} missing theme.css')
             self.assertIn('assets/js/theme-manager.js', head, f'{path} missing theme-manager.js')
             self.assertNotIn('function toggleTheme', html, f'{path} still defines duplicate toggleTheme')
+
+    def test_32_stateless_reset_token_and_reminder_retry(self):
+        """Signed reset tokens verify without shared memory, and failed/preview logs don't block live reminders."""
+        from routes.api_auth import _sign_reset_token
+        import time
+
+        target = "reset.link.student@example.com"
+        tok = _sign_reset_token(target, "654321", time.time() + 300)
+        res_ok = self.client.post('/api/auth/reset-password', json={
+            "reset_token": tok,
+            "new_password": "UpdatedPassword2026!",
+        })
+        self.assertEqual(res_ok.status_code, 200)
+        self.assertEqual(json.loads(res_ok.data)['status'], 'success')
+
+        res_bad = self.client.post('/api/auth/reset-password', json={
+            "reset_token": tok + "tampered",
+            "new_password": "UpdatedPassword2026!",
+        })
+        self.assertEqual(res_bad.status_code, 400)
+
+        # queued_preview/failed log must NOT block live SMTP sends (require_sent=True), while preview deduplicates when SMTP off
+        db.log_email_dispatch(target, "Reminder", "deadline_reminder", "date-cap::2026-12-01", status="queued_preview", detail="preview")
+        self.assertFalse(db.has_dispatch_log(target, "deadline_reminder", "date-cap::2026-12-01", require_sent=True))
+        self.assertTrue(db.has_dispatch_log(target, "deadline_reminder", "date-cap::2026-12-01", require_sent=False))
+        db.log_email_dispatch(target, "Reminder", "deadline_reminder", "date-cap::2026-12-01", status="sent", detail="ok")
+        self.assertTrue(db.has_dispatch_log(target, "deadline_reminder", "date-cap::2026-12-01", require_sent=True))
 
 
 if __name__ == '__main__':

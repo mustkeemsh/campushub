@@ -390,6 +390,29 @@
             };
           }
           if (error.message.toLowerCase().includes('invalid login credentials')) {
+            try {
+              const fbResp = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  identifier: cleanEmail,
+                  password: cleanPass,
+                  role: chosenRole,
+                  require_saved_password: true
+                })
+              });
+              const fbData = await fbResp.json();
+              if (fbResp.ok && fbData.status === 'success') {
+                localStorage.setItem('collegehub_user', JSON.stringify(fbData.user));
+                localStorage.setItem('collegehub_logged_in', 'true');
+                return {
+                  status: 'success',
+                  user: fbData.user,
+                  message: fbData.message || 'Signed in successfully! Redirecting...',
+                  redirect_url: fbData.redirect_url || '/profile'
+                };
+              }
+            } catch (_) {}
             return {
               status: 'error',
               message: 'Invalid email or password. Please verify your credentials and try again.'
@@ -597,11 +620,9 @@
 
   /**
    * Forgot Password - Request Secure Reset Link:
-   * Uses Supabase Auth's official password recovery flow (resetPasswordForEmail).
-   * Directs user to CollageHub's dedicated /reset-password page.
-   * Shows a generic confirmation message that does NOT reveal whether an email address exists.
-   * Rate limited with cooldown.
-   * Does NOT generate or store reset tokens in our own database.
+   * Primary path: Flask Gmail SMTP (/api/auth/forgot-password) sends a clickable reset link
+   * and 6-digit verification code without Supabase 2/hr built-in rate limits.
+   * Fallback path: Supabase Auth resetPasswordForEmail if server SMTP is disabled.
    */
   async function sendPasswordResetLink(email) {
     const cleanEmail = (email || '').trim().toLowerCase();
@@ -615,27 +636,52 @@
       return { status: 'cooldown', message: `Please wait ${wait} seconds before requesting another reset link.` };
     }
 
-    RATE_LIMITS.recoveryLastSent = now;
+    let serverDetail = '';
+    try {
+      const resp = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.email_sent) {
+        RATE_LIMITS.recoveryLastSent = now;
+        return {
+          status: 'success',
+          email: cleanEmail,
+          delivery: 'smtp',
+          message: data.message || `Password reset link sent to ${cleanEmail}. Check your inbox and spam folder.`
+        };
+      }
+      serverDetail = data.delivery_detail || data.smtp_notice || data.message || '';
+    } catch (err) {
+      serverDetail = err?.message || 'Could not reach password reset service.';
+    }
 
-    // Direct user to CollageHub's dedicated reset-password page
     const redirectTo = window.location.origin + '/reset-password';
-
-    // Supabase Auth resetPasswordForEmail
     if (supabaseClient && isSupabaseReady) {
       try {
-        await supabaseClient.auth.resetPasswordForEmail(cleanEmail, {
+        const { error } = await supabaseClient.auth.resetPasswordForEmail(cleanEmail, {
           redirectTo: redirectTo
         });
+        if (!error) {
+          RATE_LIMITS.recoveryLastSent = now;
+          return {
+            status: 'success',
+            email: cleanEmail,
+            delivery: 'supabase',
+            message: `If an account is associated with ${cleanEmail}, a secure password-reset link has been dispatched to your email.`
+          };
+        }
+        serverDetail = error.message || serverDetail;
       } catch (err) {
-        console.warn('Supabase resetPasswordForEmail notice:', err?.message);
+        serverDetail = err?.message || serverDetail;
       }
     }
 
-    // Always return a generic confirmation message to prevent account enumeration
     return {
-      status: 'success',
-      email: cleanEmail,
-      message: `If an account is associated with ${cleanEmail}, a secure password-reset link has been dispatched to your email. Please check your inbox and spam folder.`
+      status: 'error',
+      message: serverDetail || 'Unable to send password reset email right now. Please verify SMTP settings in .env or try again shortly.'
     };
   }
 

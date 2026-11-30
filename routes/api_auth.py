@@ -2,7 +2,12 @@ import os
 import re
 import json
 import time
+import hmac
+import hashlib
+import base64
 import random
+import urllib.request
+import urllib.error
 from datetime import datetime
 from flask import Blueprint, request, jsonify, session, redirect, current_app, render_template_string
 from werkzeug.security import generate_password_hash
@@ -176,16 +181,78 @@ PASSWORD_RESET_CODES = {}
 USER_PASSWORDS = {}  # In-memory password override for registered/reset users
 
 
-def send_verification_email(to_email, code):
+def _reset_signing_key():
+    return (os.getenv('SECRET_KEY') or Config.SECRET_KEY or 'collegehub-super-secret-key-2025').encode('utf-8')
+
+
+def _sign_reset_token(email, code, expires_at):
+    payload_obj = {"e": email.strip().lower(), "c": str(code), "x": int(expires_at)}
+    payload_bytes = base64.urlsafe_b64encode(json.dumps(payload_obj, separators=(',', ':')).encode('utf-8')).rstrip(b'=')
+    sig = hmac.new(_reset_signing_key(), payload_bytes, hashlib.sha256).hexdigest()
+    return f"{payload_bytes.decode('ascii')}.{sig}"
+
+
+def _verify_reset_token(token):
+    try:
+        if not token or '.' not in token:
+            return None
+        b64_part, sig_part = token.rsplit('.', 1)
+        expected_sig = hmac.new(_reset_signing_key(), b64_part.encode('ascii'), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig_part, expected_sig):
+            return None
+        padded = b64_part + '=' * (-len(b64_part) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded).decode('utf-8'))
+        if int(payload.get('x', 0)) < int(time.time()):
+            return {"expired": True}
+        return payload
+    except Exception:
+        return None
+
+
+def _sync_supabase_user_password(email, new_password):
+    """Best-effort sync of a user's updated password into Supabase Auth via Admin API."""
+    sb_url = (os.getenv('SUPABASE_URL') or Config.SUPABASE_URL or '').strip().rstrip('/')
+    sb_secret = (os.getenv('SUPABASE_SECRET_KEY') or os.getenv('SUPABASE_KEY') or Config.SUPABASE_KEY or '').strip()
+    if not sb_url or not sb_secret:
+        return False
+    try:
+        req = urllib.request.Request(
+            f"{sb_url}/auth/v1/admin/users?page=1&per_page=200",
+            headers={'apikey': sb_secret, 'Authorization': f'Bearer {sb_secret}'}
+        )
+        res = urllib.request.urlopen(req, timeout=6)
+        data = json.loads(res.read().decode('utf-8'))
+        users = data.get('users') or []
+        target = next((u for u in users if (u.get('email') or '').strip().lower() == email), None)
+        if not target or not target.get('id'):
+            return False
+        upd_req = urllib.request.Request(
+            f"{sb_url}/auth/v1/admin/users/{target['id']}",
+            data=json.dumps({'password': new_password}).encode('utf-8'),
+            headers={
+                'apikey': sb_secret,
+                'Authorization': f'Bearer {sb_secret}',
+                'Content-Type': 'application/json'
+            },
+            method='PUT'
+        )
+        urllib.request.urlopen(upd_req, timeout=6)
+        return True
+    except Exception as e:
+        print(f"[SUPABASE ADMIN SYNC NOTICE] Could not update Supabase password for {email}: {e}")
+        return False
+
+
+def send_verification_email(to_email, code, reset_url=None):
     """
-    Send a real 6-digit verification code email to the user's Gmail address via SMTP.
+    Send a real verification code + optional clickable reset link to the user's inbox via SMTP.
     Returns (success: bool, status_message: str).
     """
     if not is_smtp_configured():
         print(f"[AUTH EMAIL NOTICE] SMTP credentials (SMTP_USER/SMTP_PASSWORD) not configured in .env. Reset code for {to_email}: {code}")
         return False, "SMTP credentials are not configured in .env."
 
-    subject, text_content, html_content = build_verification_code_email(code)
+    subject, text_content, html_content = build_verification_code_email(code, reset_url=reset_url)
     return send_email(to_email, subject, text_content, html_content)
 
 
@@ -291,6 +358,11 @@ def login():
     # 2. Student / Parent / Applicant Login Flow
     # Check if a specific reset or registered password was set for this identifier
     saved_pwd = USER_PASSWORDS.get(identifier.lower())
+    if data.get('require_saved_password') and not saved_pwd:
+        return jsonify({
+            "status": "error",
+            "message": "Invalid email or password."
+        }), 401
     if saved_pwd and saved_pwd != password:
         return jsonify({
             "status": "error",
@@ -327,6 +399,8 @@ def login():
     session['user_name'] = user_info.get('name', display_name)
     session['user_role'] = user_info.get('role', role)
     session.permanent = remember_me
+    if '@' in identifier:
+        db.ensure_notification_subscription(identifier, user_info.get('name', display_name))
 
     destination = "/profile"
     
@@ -1001,28 +1075,38 @@ def send_reset_code():
         if PASSWORD_RESET_CODES[e].get('expires_at', 0) < now:
             PASSWORD_RESET_CODES.pop(e, None)
 
-    # Generate a secure 6-digit numeric verification code
+    # Generate a secure 6-digit numeric verification code + stateless timed link token
     code = f"{random.randint(100000, 999999)}"
+    expires_at = now + 900  # 15 minutes expiry
     PASSWORD_RESET_CODES[email] = {
         "code": code,
-        "expires_at": now + 600,  # 10 minutes expiry
+        "expires_at": expires_at,
         "verified": False,
         "created_at": now
     }
 
+    reset_token = _sign_reset_token(email, code, expires_at)
+    base_url = request.host_url.rstrip('/')
+    reset_url = f"{base_url}/reset-password?reset_token={quote(reset_token)}"
+
     # Dispatch real email via Gmail SMTP
-    sent, email_status = send_verification_email(email, code)
+    sent, email_status = send_verification_email(email, code, reset_url=reset_url)
 
     response_payload = {
         "status": "success",
-        "message": f"A 6-digit verification code has been dispatched to {email}. Please check your Gmail inbox (and Spam folder).",
-        "expires_in_seconds": 600
+        "email_sent": bool(sent),
+        "message": (
+            f"Password reset link & 6-digit code dispatched to {email}. Please check your Gmail inbox (and Spam folder)."
+            if sent
+            else f"A 6-digit verification code has been prepared for {email}."
+        ),
+        "expires_in_seconds": 900
     }
 
-    # If SMTP is not yet configured, provide a clear diagnostic hint without exposing the code
     if not sent and not current_app.config.get('TESTING'):
-        if not Config.SMTP_USER or not Config.SMTP_PASSWORD:
-            response_payload["smtp_notice"] = "To receive live emails in your Gmail inbox, add SMTP_USER and SMTP_PASSWORD to your .env file."
+        response_payload["delivery_detail"] = email_status
+        if not is_smtp_configured():
+            response_payload["smtp_notice"] = "To receive live emails in your Gmail inbox, add SMTP_USER and SMTP_PASSWORD to your .env or Vercel environment."
 
     # Automated test mode ONLY: return code so headless unit tests can verify the flow without live SMTP
     if current_app.config.get('TESTING'):
@@ -1083,12 +1167,28 @@ def verify_reset_code():
 @auth_bp.route('/api/auth/reset-password', methods=['POST'])
 def reset_password():
     """
-    Confirm new password using the verified code and update user credentials.
+    Confirm new password using either verified 6-digit code or signed reset_token and update credentials.
     """
     data = request.get_json(silent=True) or {}
+    reset_token = (data.get('reset_token') or '').strip()
     email = data.get('email', '').strip().lower()
     code = data.get('code', '').strip()
     new_password = data.get('new_password', '').strip()
+
+    if reset_token:
+        token_data = _verify_reset_token(reset_token)
+        if not token_data:
+            return jsonify({
+                "status": "error",
+                "message": "Invalid password reset link. Please request a fresh reset link."
+            }), 400
+        if token_data.get('expired'):
+            return jsonify({
+                "status": "error",
+                "message": "This password reset link has expired. Please request a fresh reset link."
+            }), 400
+        email = token_data.get('e', '').strip().lower()
+        code = str(token_data.get('c', ''))
 
     if not email or '@' not in email:
         return jsonify({
@@ -1102,31 +1202,33 @@ def reset_password():
             "message": "New password must be at least 6 characters in length."
         }), 400
 
-    record = PASSWORD_RESET_CODES.get(email)
-    if not record:
-        return jsonify({
-            "status": "error",
-            "message": "Reset session not found. Please start the password reset flow again."
-        }), 400
+    if not reset_token:
+        record = PASSWORD_RESET_CODES.get(email)
+        if not record:
+            return jsonify({
+                "status": "error",
+                "message": "Reset session not found. Please start the password reset flow again."
+            }), 400
 
-    if time.time() > record.get('expires_at', 0):
-        PASSWORD_RESET_CODES.pop(email, None)
-        return jsonify({
-            "status": "error",
-            "message": "Verification session has expired. Please request a new code."
-        }), 400
+        if time.time() > record.get('expires_at', 0):
+            PASSWORD_RESET_CODES.pop(email, None)
+            return jsonify({
+                "status": "error",
+                "message": "Verification session has expired. Please request a new code."
+            }), 400
 
-    # Validate that code matches or was already verified
-    if record.get('code') != code and not record.get('verified'):
-        return jsonify({
-            "status": "error",
-            "message": "Incorrect verification code."
-        }), 400
+        # Validate that code matches or was already verified
+        if record.get('code') != code and not record.get('verified'):
+            return jsonify({
+                "status": "error",
+                "message": "Incorrect verification code."
+            }), 400
 
-    # Store updated password
+    # Store updated password and sync with Supabase Auth if user exists there
     USER_PASSWORDS[email] = new_password
-    # Consume code
     PASSWORD_RESET_CODES.pop(email, None)
+    if not current_app.config.get('TESTING'):
+        _sync_supabase_user_password(email, new_password)
 
     return jsonify({
         "status": "success",

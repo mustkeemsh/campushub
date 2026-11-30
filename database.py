@@ -3512,19 +3512,23 @@ class Database:
         self._local_email_logs.insert(0, dict(record))
         return record
 
-    def has_dispatch_log(self, recipient_email, notification_type, reference_id):
+    def has_dispatch_log(self, recipient_email, notification_type, reference_id, require_sent=False):
         clean_email = (recipient_email or "").strip().lower()
+        allowed_statuses = ("sent",) if require_sent else ("sent", "queued_preview")
         if self.use_live_supabase:
             try:
-                res = (
+                q = (
                     self.supabase_client.table("email_dispatch_logs")
                     .select("id")
                     .eq("recipient_email", clean_email)
                     .eq("notification_type", notification_type)
                     .eq("reference_id", reference_id)
-                    .limit(1)
-                    .execute()
                 )
+                if require_sent:
+                    q = q.eq("status", "sent")
+                else:
+                    q = q.in_("status", list(allowed_statuses))
+                res = q.limit(1).execute()
                 if res.data:
                     return True
             except Exception as e:
@@ -3534,6 +3538,7 @@ class Database:
             l.get("recipient_email") == clean_email
             and l.get("notification_type") == notification_type
             and l.get("reference_id") == reference_id
+            and l.get("status") in allowed_statuses
             for l in self._local_email_logs
         )
 
