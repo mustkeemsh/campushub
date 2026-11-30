@@ -634,14 +634,14 @@ ON CONFLICT (name) DO NOTHING;
 INSERT INTO public.institutes (id, institute_code, institute_name, district, region, address, pincode, website, institute_type, university_name, source_id, is_published)
 VALUES
     ('10000000-0000-0000-0000-000000006006', '6006', 'COEP Technological University', 'Pune', 'Western Maharashtra', 'Wellesely Road, Shivajinagar, Pune', '411005', 'https://www.coep.org.in', 'State University & Autonomous Institute', 'COEP Technological University', 'd0000000-0000-0000-0000-000000000001', TRUE),
-    ('10000000-0000-0000-0000-000000003012', '3012', 'Veermata Jijabai Technological Institute (VJTI)', 'Mumbai Suburban', 'Konkan', 'H R Mahajani Marg, Matunga, Mumbai', '400019', 'https://vjti.ac.in', 'State Government Autonomous Institute', 'University of Mumbai', 'd0000000-0000-0000-0000-000000000001', TRUE),
+    ('10000000-0000-0000-0000-000000003012', '03012', 'Veermata Jijabai Technological Institute (VJTI)', 'Mumbai Suburban', 'Konkan', 'H R Mahajani Marg, Matunga, Mumbai', '400019', 'https://vjti.ac.in', 'State Government Autonomous Institute', 'University of Mumbai', 'd0000000-0000-0000-0000-000000000001', TRUE),
     ('10000000-0000-0000-0000-000000006271', '6271', 'Pune Institute of Computer Technology (PICT)', 'Pune', 'Western Maharashtra', 'Survey No. 27, Near Trimurti Chowk, Dhankawadi, Pune', '411043', 'https://pict.edu', 'Private Autonomous Institute', 'Savitribai Phule Pune University', 'd0000000-0000-0000-0000-000000000001', TRUE),
     ('10000000-0000-0000-0000-000000006273', '6273', 'Vishwakarma Institute of Technology (VIT)', 'Pune', 'Western Maharashtra', '666, Upper Indiranagar, Bibwewadi, Pune', '411037', 'https://www.vit.edu', 'Private Autonomous Engineering College', 'Savitribai Phule Pune University', 'd0000000-0000-0000-0000-000000000001', TRUE),
     ('10000000-0000-0000-0000-000000006175', '6175', 'Pimpri Chinchwad College of Engineering (PCCOE)', 'Pune', 'Western Maharashtra', 'Sector 26, Pradhikaran, Nigdi, Pune', '411044', 'https://www.pccoepune.com', 'Private Autonomous Engineering College', 'Savitribai Phule Pune University', 'd0000000-0000-0000-0000-000000000001', TRUE),
     ('10000000-0000-0000-0000-000000006007', '6007', 'Walchand College of Engineering (WCE)', 'Sangli', 'Western Maharashtra', 'Vishrambag, Sangli', '416415', 'https://www.walchandsangli.ac.in', 'Government-Aided Autonomous Institute', 'Shivaji University', 'd0000000-0000-0000-0000-000000000001', TRUE),
     ('10000000-0000-0000-0000-000000000007', 'NITK', 'National Institute of Technology Karnataka, Surathkal', 'Dakshina Kannada', 'Coastal Karnataka', 'NH 66, Srinivasnagar, Surathkal, Mangalore', '575025', 'https://www.nitk.ac.in', 'Institute of National Importance (Centrally Funded)', 'Autonomous NIT Council', 'd0000000-0000-0000-0000-000000000003', TRUE),
     ('10000000-0000-0000-0000-000000000008', 'VNIT', 'Visvesvaraya National Institute of Technology, Nagpur', 'Nagpur', 'Vidarbha', 'South Ambazari Road, Nagpur', '440010', 'https://vnit.ac.in', 'Institute of National Importance (Centrally Funded)', 'Autonomous NIT Council', 'd0000000-0000-0000-0000-000000000003', TRUE)
-ON CONFLICT (institute_code) DO NOTHING;
+ON CONFLICT (id) DO NOTHING;
 
 -- 16.4 Institute Contacts
 INSERT INTO public.institute_contacts (institute_id, contact_type, contact_value, department, source_id, is_published)
