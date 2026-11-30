@@ -1,7 +1,12 @@
+import os
 import re
 import json
 import time
 from pypdf import PdfReader
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+RAW_PDF_DIR = os.path.join(ROOT_DIR, 'data', 'raw_pdfs')
+DATA_DIR = os.path.join(ROOT_DIR, 'data')
 
 # Helper to derive branch from course name
 def derive_branch(course_name):
@@ -215,9 +220,9 @@ def extract_cutoffs_from_pdf(pdf_path, round_num):
 
 if __name__ == '__main__':
     rounds_config = [
-        ('2025ENGG_CAP2_CutOff - Copy.pdf', 2),
-        ('2025ENGG_CAP3_CutOff.pdf', 3),
-        ('2025ENGG_CAP4_CutOff.pdf', 4)
+        (os.path.join(RAW_PDF_DIR, '2025ENGG_CAP2_CutOff - Copy.pdf'), 2),
+        (os.path.join(RAW_PDF_DIR, '2025ENGG_CAP3_CutOff.pdf'), 3),
+        (os.path.join(RAW_PDF_DIR, '2025ENGG_CAP4_CutOff.pdf'), 4)
     ]
     
     all_extracted = {}
@@ -228,9 +233,9 @@ if __name__ == '__main__':
             'courses': courses,
             'cutoffs': cuts
         }
-        with open(f'extracted_cap{r_num}_cutoffs.json', 'w', encoding='utf-8') as f:
+        with open(os.path.join(DATA_DIR, f'extracted_cap{r_num}_cutoffs.json'), 'w', encoding='utf-8') as f:
             json.dump(cuts, f)
-        with open(f'extracted_cap{r_num}_summary.json', 'w', encoding='utf-8') as f:
+        with open(os.path.join(DATA_DIR, f'extracted_cap{r_num}_summary.json'), 'w', encoding='utf-8') as f:
             json.dump({
                 'round': r_num,
                 'total_institutes': len(insts),

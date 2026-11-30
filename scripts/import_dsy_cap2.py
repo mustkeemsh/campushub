@@ -16,7 +16,9 @@ import requests
 from pypdf import PdfReader
 from dotenv import load_dotenv
 
-load_dotenv()
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+DATA_DIR = os.path.join(ROOT_DIR, "data")
+load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
 TOKEN = os.getenv("SUPABASE_ACCESS_TOKEN")
 PROJECT_REF = os.getenv("SUPABASE_PROJECT_REF", "uwaddyejdswshzamhjfs")
@@ -32,7 +34,7 @@ HEADERS = {
 ACADEMIC_YEAR = "2026-2027"
 CAP_ROUND = 2
 ADMISSION_ROUTE = "BTECH_DSY"
-PDF_PATH = "UG_DSE_CAP2_Cutoff_All_Institutes_2026_27.pdf"
+PDF_PATH = os.path.join(DATA_DIR, "raw_pdfs", "UG_DSE_CAP2_Cutoff_All_Institutes_2026_27.pdf")
 SOURCE_DOC_ID = "20260000-0000-0000-d5e0-000000000002"
 
 
@@ -558,11 +560,11 @@ if __name__ == '__main__':
     institutes, courses, cutoffs = extract_dsy_cutoffs(PDF_PATH)
     
     # Save extracted data for reference
-    with open('extracted_dsy_cap2_cutoffs.json', 'w', encoding='utf-8') as f:
+    with open(os.path.join(DATA_DIR, 'extracted_dsy_cap2_cutoffs.json'), 'w', encoding='utf-8') as f:
         json.dump(cutoffs, f, indent=2)
-    with open('extracted_dsy_cap2_courses.json', 'w', encoding='utf-8') as f:
+    with open(os.path.join(DATA_DIR, 'extracted_dsy_cap2_courses.json'), 'w', encoding='utf-8') as f:
         json.dump(courses, f, indent=2)
-    print(f"\nExtracted data saved to extracted_dsy_cap2_cutoffs.json and extracted_dsy_cap2_courses.json")
+    print("\nExtracted data saved to data/extracted_dsy_cap2_cutoffs.json and data/extracted_dsy_cap2_courses.json")
     
     # Step 2: Import
     import_to_supabase(institutes, courses, cutoffs)

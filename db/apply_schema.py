@@ -3,7 +3,8 @@ import json
 import os
 from dotenv import load_dotenv
 
-load_dotenv()
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
 TOKEN = os.getenv("SUPABASE_ACCESS_TOKEN")
 PROJECT_REF = os.getenv("SUPABASE_PROJECT_REF", "uwaddyejdswshzamhjfs")
@@ -16,8 +17,9 @@ headers = {
     "Content-Type": "application/json"
 }
 
-print(f"Reading schema.sql...")
-with open("schema.sql", "r", encoding="utf-8") as f:
+schema_path = os.path.join(os.path.dirname(__file__), "schema.sql")
+print(f"Reading {schema_path}...")
+with open(schema_path, "r", encoding="utf-8") as f:
     sql_script = f.read()
 
 print(f"Sending SQL script to Supabase ({len(sql_script)} bytes)...")

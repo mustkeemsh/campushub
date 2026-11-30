@@ -18,7 +18,7 @@ from routes.email_service import send_email, build_verification_code_email, is_s
 
 auth_bp = Blueprint('auth_bp', __name__)
 
-USER_PROFILES_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'user_profiles.json')
+USER_PROFILES_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'data', 'user_profiles.json')
 
 
 def derive_name_from_email(email_or_id):

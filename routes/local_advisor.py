@@ -20,7 +20,7 @@ import threading
 from database import db
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-DATA_FILE = os.path.join(BASE_DIR, 'scraped_institutes.json')
+DATA_FILE = os.path.join(BASE_DIR, 'data', 'scraped_institutes.json')
 KB_FILE = os.path.join(BASE_DIR, 'assets', 'data', 'chatbot_cutoffs.json.gz')
 
 _lock = threading.Lock()

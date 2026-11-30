@@ -1,5 +1,10 @@
 *.pdf
 *.db
+data/raw_pdfs/
+data/extracted_*.json
+scripts/
+tests/
+db/*.py
 __pycache__/
 *.pyc
 .vscode/

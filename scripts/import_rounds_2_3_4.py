@@ -5,7 +5,9 @@ import time
 import requests
 from dotenv import load_dotenv
 
-load_dotenv()
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+DATA_DIR = os.path.join(ROOT_DIR, 'data')
+load_dotenv(os.path.join(ROOT_DIR, '.env'))
 
 TOKEN = os.getenv("SUPABASE_ACCESS_TOKEN")
 PROJECT_REF = os.getenv("SUPABASE_PROJECT_REF", "uwaddyejdswshzamhjfs")
@@ -102,7 +104,7 @@ for r in inst_rows:
 print(f"Loaded {len(inst_rows)} institutes from database.")
 
 # Check if scraped_institutes has any missing in DB
-with open("scraped_institutes.json", "r", encoding="utf-8") as f:
+with open(os.path.join(DATA_DIR, "scraped_institutes.json"), "r", encoding="utf-8") as f:
     scraped_institutes = json.load(f)
 
 inst_insert_values = []
@@ -133,7 +135,7 @@ if inst_insert_values:
     execute_sql(chunk_sql)
 
 # 3. Load Courses and ensure all 2025-2026 courses exist
-with open("extracted_courses.json", "r", encoding="utf-8") as f:
+with open(os.path.join(DATA_DIR, "extracted_courses.json"), "r", encoding="utf-8") as f:
     all_courses = json.load(f)
 
 course_rows = execute_sql("SELECT id, choice_code FROM public.courses WHERE academic_year = '2025-2026';")
@@ -185,7 +187,7 @@ total_cutoffs_inserted = 0
 
 for r_num in [2, 3, 4]:
     print(f"\n--- Preparing CAP Round {r_num} Cutoffs ---")
-    json_path = f"extracted_cap{r_num}_cutoffs.json"
+    json_path = os.path.join(DATA_DIR, f"extracted_cap{r_num}_cutoffs.json")
     with open(json_path, "r", encoding="utf-8") as f:
         cuts = json.load(f)
     print(f"Loaded {len(cuts)} records from {json_path}")

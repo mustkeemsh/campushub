@@ -1,15 +1,20 @@
+import os
 import re
 import json
 import time
 from pypdf import PdfReader
 
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+RAW_PDF_DIR = os.path.join(ROOT_DIR, 'data', 'raw_pdfs')
+DATA_DIR = os.path.join(ROOT_DIR, 'data')
+
 print("Loading 2025ENGG_CAP1_CutOff.pdf...")
-reader = PdfReader('2025ENGG_CAP1_CutOff.pdf')
+reader = PdfReader(os.path.join(RAW_PDF_DIR, '2025ENGG_CAP1_CutOff.pdf'))
 total_pages = len(reader.pages)
 print(f"Total pages: {total_pages}")
 
 # Load scraped institutes
-with open('scraped_institutes.json', 'r', encoding='utf-8') as f:
+with open(os.path.join(DATA_DIR, 'scraped_institutes.json'), 'r', encoding='utf-8') as f:
     scraped_institutes = json.load(f)
 
 # Helper to derive branch from course name
@@ -203,7 +208,7 @@ print(f"Unique Courses: {len(courses_found)}")
 print(f"Total Cutoff Records: {len(cutoffs_found)}")
 
 # Save summary
-with open('extracted_cap1_summary.json', 'w', encoding='utf-8') as f:
+with open(os.path.join(DATA_DIR, 'extracted_cap1_summary.json'), 'w', encoding='utf-8') as f:
     json.dump({
         'total_institutes': len(institutes_found),
         'total_courses': len(courses_found),
@@ -211,8 +216,8 @@ with open('extracted_cap1_summary.json', 'w', encoding='utf-8') as f:
         'sample_cutoff': cutoffs_found[0] if cutoffs_found else None
     }, f, indent=2)
 
-with open('extracted_cutoffs.json', 'w', encoding='utf-8') as f:
+with open(os.path.join(DATA_DIR, 'extracted_cutoffs.json'), 'w', encoding='utf-8') as f:
     json.dump(cutoffs_found, f)
 
-with open('extracted_courses.json', 'w', encoding='utf-8') as f:
+with open(os.path.join(DATA_DIR, 'extracted_courses.json'), 'w', encoding='utf-8') as f:
     json.dump(courses_found, f)

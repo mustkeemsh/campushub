@@ -9,7 +9,8 @@ import socket
 from urllib.parse import urlparse, unquote
 from dotenv import load_dotenv
 
-load_dotenv()
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
 DATABASE_URL = os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URI")
 PASSWORD = os.getenv("SUPABASE_DB_PASSWORD", "Campus@hub@123")
@@ -134,8 +135,9 @@ if connection is None:
     exit(1)
 
 # Execute schema.sql
-print("\n[Step 4] Reading and applying schema.sql...")
-with open("schema.sql", "r", encoding="utf-8") as f:
+schema_path = os.path.join(os.path.dirname(__file__), "schema.sql")
+print(f"\n[Step 4] Reading and applying {schema_path}...")
+with open(schema_path, "r", encoding="utf-8") as f:
     raw_sql = f.read()
 
 # Remove comments and split into individual statements

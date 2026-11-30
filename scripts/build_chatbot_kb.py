@@ -18,6 +18,7 @@ import glob
 import subprocess
 
 BASE = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+RAW_PDF_DIR = os.path.join(BASE, "data", "raw_pdfs")
 YEAR = "2025-26"
 PDF_FILES = {1: "2025ENGG_CAP1_CutOff.pdf", 2: "2025ENGG_CAP2_CutOff*.pdf",
              3: "2025ENGG_CAP3_CutOff.pdf", 4: "2025ENGG_CAP4_CutOff.pdf"}
@@ -154,7 +155,7 @@ def parse_round(text):
 def main():
     kb = {"year": YEAR, "colleges": {}, "courses": {}, "rounds": {}, "dsy": {}}
     for rnd, pattern in PDF_FILES.items():
-        hits = glob.glob(os.path.join(BASE, pattern))
+        hits = glob.glob(os.path.join(RAW_PDF_DIR, pattern)) or glob.glob(os.path.join(BASE, pattern))
         if not hits:
             print(f"! CAP round {rnd}: no PDF matching {pattern}, skipped")
             continue

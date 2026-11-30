@@ -74,7 +74,9 @@ def parse_page(page):
     }
 
 if __name__ == '__main__':
-    reader = pypdf.PdfReader('c:/Users/LOQ/Desktop/campushub/9c529bfc-f112-433a-8ede-91b8e7b26fbf.pdf')
+    import os
+    root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+    reader = pypdf.PdfReader(os.path.join(root_dir, 'data', 'raw_pdfs', '9c529bfc-f112-433a-8ede-91b8e7b26fbf.pdf'))
     for p in [0, 10, 50, 100, 333, 1602, 1604]:
         res = parse_page(reader.pages[p])
         print(f"=== Page {p+1}: {res['college_code']} ({res['college_name']}) - {res['course_name']} ({len(res['cutoffs'])} cutoffs) ===")

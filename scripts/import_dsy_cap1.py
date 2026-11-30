@@ -13,7 +13,8 @@ import time
 import requests
 from dotenv import load_dotenv
 
-load_dotenv()
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
 TOKEN = os.getenv("SUPABASE_ACCESS_TOKEN")
 PROJECT_REF = os.getenv("SUPABASE_PROJECT_REF", "uwaddyejdswshzamhjfs")
@@ -30,7 +31,7 @@ ACADEMIC_YEAR = "2026-2027"
 CAP_ROUND = 1
 ADMISSION_ROUTE = "BTECH_DSY"
 SOURCE_DOC_ID = "20260000-0000-0000-d5e0-000000000001"
-DATA_PATH = os.path.join(os.path.dirname(__file__), "assets", "data", "dsy_2026_cap_cutoffs.json")
+DATA_PATH = os.path.join(ROOT_DIR, "assets", "data", "dsy_2026_cap_cutoffs.json")
 
 
 def execute_sql(sql, retries=3):

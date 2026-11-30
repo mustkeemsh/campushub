@@ -12,25 +12,45 @@ The frontend design and interactions faithfully recreate the **Stitch CollegeHub
 
 | Screen | File | Primary Features |
 | :--- | :--- | :--- |
-| **Public Home** | [`index.html`](file:///c:/Users/LOQ/Desktop/campushub/index.html) | Hero with global inquiry search, 8 specialized category cards, preview FAQs, 3-step advisory process, floating AI Copilot modal, and theme toggle. |
-| **FAQs & Chatbot** | [`faqs.html`](file:///c:/Users/LOQ/Desktop/campushub/faqs.html) | Desktop 2-column layout: searchable, filterable FAQ cards across 8 categories on the left; sticky interactive chatbot assistant on the right with strict approved-answer fallback. |
-| **College Recommendations** | [`recommendations.html`](file:///c:/Users/LOQ/Desktop/campushub/recommendations.html) | Interactive 3-step advisory flow: student profile entry (MHT-CET, JEE Main, KCET), pre-submission review modal, and personalized college recommendations dashboard with 5-point historical cutoff cards, match badges (🟢 Historical match, 🟡 More competitive, ⚪ Insufficient cutoff data), filters, and sorting. |
-| **Admin Console & Governance** | [`admin.html`](file:///c:/Users/LOQ/Desktop/campushub/admin.html) | Protected administrator portal with FAQ management, CSV data import for Maharashtra colleges, courses, fees, and cutoffs, live validation preview with duplicate detection, batch approval queue, and CSV export. |
+| **Public Home** | [`pages/index.html`](pages/index.html) | Hero with global inquiry search, 8 specialized category cards, preview FAQs, 3-step advisory process, floating AI Copilot modal, and theme toggle. |
+| **FAQs & Chatbot** | [`pages/faqs.html`](pages/faqs.html) | Desktop 2-column layout: searchable, filterable FAQ cards across 8 categories on the left; sticky interactive chatbot assistant on the right with strict approved-answer fallback. |
+| **College Recommendations** | [`pages/recommendations.html`](pages/recommendations.html) | Interactive 3-step advisory flow: student profile entry (MHT-CET, JEE Main, KCET), pre-submission review modal, and personalized college recommendations dashboard with 5-point historical cutoff cards, match badges, filters, and sorting. |
+| **Admin Console & Governance** | [`pages/admin.html`](pages/admin.html) | Protected administrator portal with FAQ management, CSV data import for Maharashtra colleges, courses, fees, and cutoffs, live validation preview with duplicate detection, batch approval queue, and email alert management. |
 
 ---
 
-### 2. Student Portal & Prototype Screens (Matching Stitch Export)
+### 2. Student & Portal Screens
 
 | Screen | File | Primary Features |
 | :--- | :--- | :--- |
-| **Sign In** | [`signin.html`](file:///c:/Users/LOQ/Desktop/campushub/signin.html) | Segmented role switcher (Student, Parent, Advisor), demo auto-fills, password reveal toggle, Campus SSO buttons, and quick navigation. |
-| **Sign Up** | [`signup.html`](file:///c:/Users/LOQ/Desktop/campushub/signup.html) | Multi-step registration layout, program selection, password strength meter, and institutional terms agreement. |
-| **Student Profile / Application Hub** | [`profile.html`](file:///c:/Users/LOQ/Desktop/campushub/profile.html) | Collegiate backdrop banner, applicant dossier (#CH-2025-8842), 4-step admission roadmap, submitted course preferences, assigned advisor card (`Dr. Elena Chen`), and 4-tab sub-navigation. |
-| **Document Vault & Verification** | [`vault.html`](file:///c:/Users/LOQ/Desktop/campushub/vault.html) | Vault integrity score (83%), stat summary cards, simulated drag-and-drop file upload zone, document roster table with status badges (`Verified`, `Under Review`, `Action Needed`), and preview alerts. |
-| **Saved FAQs & Counselor Chats** | [`saved.html`](file:///c:/Users/LOQ/Desktop/campushub/saved.html) | Bookmarked FAQs with personal student annotations, category filters, interactive direct messaging hub with Dr. Elena Chen, quick prompt chips, simulated typing indicator, and 1-on-1 advisory session booking modal. |
-| **Account Settings & Security** | [`settings.html`](file:///c:/Users/LOQ/Desktop/campushub/settings.html) | "Back to Previous Step" action, sticky amber unsaved changes alert bar, 6 settings sections (Personal, Security & 2FA, Privacy/Proxy, Notifications, Linked SSO, Danger Zone), and the **exact Stitch Unsaved Changes Confirmation Modal** with dirty fields summary. |
-| **About Institutional Mission** | [`about.html`](file:///c:/Users/LOQ/Desktop/campushub/about.html) | Institutional manifesto, 3 Pillars of guidance, 4 Guiding Principles, leadership & advisory council bios, security standards, and responsive header. |
-| **Admin Login** | [`admin-login.html`](file:///c:/Users/LOQ/Desktop/campushub/admin-login.html) | Dedicated administrative sign-in portal with pre-filled demo credentials (`admin@collegehub.edu`). |
+| **Sign In / Login** | [`pages/signin.html`](pages/signin.html) / [`pages/login.html`](pages/login.html) | Segmented role switcher (Student, Parent), Google OAuth & Supabase Email sign-in, password reset trigger, and Continue as Guest. |
+| **Sign Up** | [`pages/signup.html`](pages/signup.html) | Registration layout, password strength meter, email verification, and institutional terms agreement. |
+| **Reset Password** | [`pages/reset-password.html`](pages/reset-password.html) | Dedicated recovery flow supporting both Supabase recovery links and signed Gmail SMTP tokens. |
+| **Student Profile / Application Hub** | [`pages/profile.html`](pages/profile.html) | Applicant dossier, admission roadmap, upcoming deadlines widget, and guest-gated access control. |
+| **Saved FAQs & Counselor Chats** | [`pages/saved.html`](pages/saved.html) | Bookmarked FAQs with personal annotations, category filters, and counselor messaging hub (guest-gated). |
+| **Account Settings & Security** | [`pages/settings.html`](pages/settings.html) | Profile editor, notification & deadline reminder controls, linked accounts, and logout actions (guest-gated). |
+| **About Institutional Mission** | [`pages/about.html`](pages/about.html) | Institutional manifesto, guidance pillars, and advisory overview. |
+| **Admin Login** | [`pages/admin-login.html`](pages/admin-login.html) | Dedicated administrative sign-in portal. |
+
+---
+
+## 📁 Project Structure
+
+```text
+campushub/
+├── app.py                  # Flask application entrypoint & Blueprint registration
+├── config.py               # Environment & service configuration
+├── database.py             # Supabase + local persistence layer
+├── requirements.txt        # Python dependencies
+├── vercel.json             # Vercel deployment & daily reminder cron config
+├── routes/                 # Flask Blueprints & backend services (auth, admin, chatbot, email, advisor)
+├── pages/                  # Frontend HTML views served by routes/views.py
+├── assets/                 # Static frontend CSS, JS, logos, and runtime JSON/CSV files
+├── data/                   # Runtime/scraped JSON files, user profile store & data/raw_pdfs/
+├── db/                     # PostgreSQL schema (schema.sql) and DB migration/seed scripts
+├── scripts/                # Offline ETL, PDF parsing, and verification utilities
+└── tests/                  # Automated unit & integration tests (tests/test_app.py)
+```
 
 ---
 
@@ -96,9 +116,8 @@ All client-side prototype data is centralized in [`assets/js/demo-data.js`](file
 
 ### Option A: Static Frontend Demo (Directly in Browser)
 No Python, Node.js, or server installation is required:
-1. Open any `.html` file in your browser (e.g. double-click [`index.html`](file:///c:/Users/LOQ/Desktop/campushub/index.html) or [`profile.html`](file:///c:/Users/LOQ/Desktop/campushub/profile.html)).
-2. Or serve via VS Code **Live Server** extension.
-3. All interactive features (search, accordions, theme toggle, chatbot queries, unsaved changes modal, document verification triggers) function client-side.
+1. Start the Flask server (`python app.py`) and visit `http://127.0.0.1:5000`.
+2. Pages are stored under `pages/` and served cleanly via `routes/views.py`.
 
 ### Option B: Full-Stack with Python & Flask Backend
 1. **Install dependencies:**
@@ -112,21 +131,21 @@ No Python, Node.js, or server installation is required:
    ```
    *Note: If Supabase credentials are omitted or invalid, CollegeHub runs in transparent local fallback mode. The system will clearly notify administrators without pretending external database writes were committed.*
 
-3. **Supabase Database Setup & Migrations (`schema.sql`):**
+3. **Supabase Database Setup & Migrations (`db/schema.sql`):**
    - **Method A (Supabase Dashboard SQL Editor — Recommended)**:
      1. Open your project's SQL editor at [https://supabase.com/dashboard/project/uwaddyejdswshzamhjfs/sql/new](https://supabase.com/dashboard/project/uwaddyejdswshzamhjfs/sql/new).
-     2. Copy and paste the complete contents of [`schema.sql`](file:///c:/Users/LOQ/Desktop/campushub/schema.sql).
+     2. Copy and paste the complete contents of [`db/schema.sql`](db/schema.sql).
      3. Click **Run**.
      *This creates the `faqs`, `admin_profiles`, and `faq_audit_log` tables, enables Row Level Security (RLS), configures visibility policies, sets up automated `updated_at` triggers, and seeds the initial verified knowledge base entries.*
    - **Method B (Direct Pooler Connection Script)**:
      If using the database connection pooler, set `DATABASE_URL` in `.env` and run:
      ```powershell
-     python seed_db.py
+     python db/seed_db.py
      ```
 
 4. **Run automated test suite:**
    ```powershell
-   python -m unittest test_app.py
+   python tests/test_app.py
    ```
    *(All 12 comprehensive test suites pass with 100% test coverage across FAQ matching, admin auth & audit logging, HTML routing, college recommendations, CSV data import validation, and approval workflows)*
 
@@ -377,7 +396,7 @@ In accordance with user privacy and the system design principles:
 
 ## 🧪 Verified User Journeys Summary
 
-All 12 primary user journeys have been end-to-end verified across the unit test suite (`test_app.py`):
+All primary user journeys have been end-to-end verified across the unit test suite (`tests/test_app.py`):
 1. ✅ **Search for an FAQ:** Keyword searches (`scholarships`, `documents`) filter published entries accurately.
 2. ✅ **Ask Question with Match:** Verified questions return approved text and category tags.
 3. ✅ **Ask Question without Match:** Unapproved/unrelated inquiries trigger the mandatory academic fallback message.

@@ -1,8 +1,15 @@
+import os
+import sys
 import json
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
 import database as db
 
-RAW_JSON = r"c:\Users\LOQ\Desktop\campushub\assets\data\dsy_2026_cap_cutoffs.json"
-ENRICHED_JSON = r"c:\Users\LOQ\Desktop\campushub\assets\data\dsy_2026_enriched_cutoffs.json"
+RAW_JSON = os.path.join(ROOT_DIR, "assets", "data", "dsy_2026_cap_cutoffs.json")
+ENRICHED_JSON = os.path.join(ROOT_DIR, "assets", "data", "dsy_2026_enriched_cutoffs.json")
 
 def enrich_cutoffs():
     with open(RAW_JSON, 'r', encoding='utf-8') as f:

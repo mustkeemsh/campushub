@@ -4,8 +4,9 @@ from flask import Blueprint, send_from_directory, session, redirect, url_for, cu
 views_bp = Blueprint('views_bp', __name__)
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-if not os.path.exists(os.path.join(BASE_DIR, 'index.html')) and os.path.exists(os.path.join(os.getcwd(), 'index.html')):
+if not os.path.exists(os.path.join(BASE_DIR, 'pages', 'index.html')) and os.path.exists(os.path.join(os.getcwd(), 'pages', 'index.html')):
     BASE_DIR = os.path.abspath(os.getcwd())
+PAGES_DIR = os.path.join(BASE_DIR, 'pages')
 ASSETS_DIR = os.path.join(BASE_DIR, 'assets')
 
 
@@ -14,7 +15,7 @@ ASSETS_DIR = os.path.join(BASE_DIR, 'assets')
 @views_bp.route('/api/index.py')
 def home():
     """Serve the public Home page."""
-    return send_from_directory(BASE_DIR, 'index.html')
+    return send_from_directory(PAGES_DIR, 'index.html')
 
 
 @views_bp.route('/index.html')
@@ -25,7 +26,7 @@ def home_alias():
 @views_bp.route('/faqs')
 def faqs():
     """Serve the public FAQs and Chatbot page."""
-    return send_from_directory(BASE_DIR, 'faqs.html')
+    return send_from_directory(PAGES_DIR, 'faqs.html')
 
 
 @views_bp.route('/faqs.html')
@@ -36,7 +37,7 @@ def faqs_alias():
 @views_bp.route('/about')
 def about():
     """Serve the About page."""
-    return send_from_directory(BASE_DIR, 'about.html')
+    return send_from_directory(PAGES_DIR, 'about.html')
 
 
 @views_bp.route('/about.html')
@@ -49,7 +50,7 @@ def admin_login():
     """Serve the Administrator Sign-In page."""
     if session.get('admin_logged_in'):
         return redirect(url_for('views_bp.admin'))
-    return send_from_directory(BASE_DIR, 'admin-login.html')
+    return send_from_directory(PAGES_DIR, 'admin-login.html')
 
 
 @views_bp.route('/admin-login.html')
@@ -63,7 +64,7 @@ def admin():
     # Check if admin session exists
     if not session.get('admin_logged_in'):
         return redirect(url_for('views_bp.admin_login'))
-    return send_from_directory(BASE_DIR, 'admin.html')
+    return send_from_directory(PAGES_DIR, 'admin.html')
 
 
 @views_bp.route('/admin.html')
@@ -78,29 +79,29 @@ def admin_alias():
 def login():
     """Serve the unified Login and Sign In page."""
     # If login.html exists serve it, otherwise signin.html
-    target = 'login.html' if os.path.exists(os.path.join(BASE_DIR, 'login.html')) else 'signin.html'
-    return send_from_directory(BASE_DIR, target)
+    target = 'login.html' if os.path.exists(os.path.join(PAGES_DIR, 'login.html')) else 'signin.html'
+    return send_from_directory(PAGES_DIR, target)
 
 
 @views_bp.route('/signup')
 @views_bp.route('/signup.html')
 def signup():
     """Serve the Sign Up demo page."""
-    return send_from_directory(BASE_DIR, 'signup.html')
+    return send_from_directory(PAGES_DIR, 'signup.html')
 
 
 @views_bp.route('/reset-password')
 @views_bp.route('/reset-password.html')
 def reset_password():
     """Serve the dedicated Reset Password page."""
-    return send_from_directory(BASE_DIR, 'reset-password.html')
+    return send_from_directory(PAGES_DIR, 'reset-password.html')
 
 
 @views_bp.route('/profile')
 @views_bp.route('/profile.html')
 def profile():
     """Serve the Student Profile / Application Hub demo page."""
-    return send_from_directory(BASE_DIR, 'profile.html')
+    return send_from_directory(PAGES_DIR, 'profile.html')
 
 
 @views_bp.route('/vault')
@@ -114,7 +115,7 @@ def vault_redirect():
 @views_bp.route('/saved.html')
 def saved():
     """Serve the Saved FAQs & Counselor Chats demo page."""
-    return send_from_directory(BASE_DIR, 'saved.html')
+    return send_from_directory(PAGES_DIR, 'saved.html')
 
 
 @views_bp.route('/recommendations')
@@ -124,14 +125,14 @@ def saved():
 @views_bp.route('/college-predictor')
 def recommendations():
     """Serve the Student Profile -> College Predictor flow."""
-    return send_from_directory(BASE_DIR, 'recommendations.html')
+    return send_from_directory(PAGES_DIR, 'recommendations.html')
 
 
 @views_bp.route('/settings')
 @views_bp.route('/settings.html')
 def settings():
     """Serve the Account Settings & Security demo page."""
-    return send_from_directory(BASE_DIR, 'settings.html')
+    return send_from_directory(PAGES_DIR, 'settings.html')
 
 
 @views_bp.route('/assets/<path:filename>')

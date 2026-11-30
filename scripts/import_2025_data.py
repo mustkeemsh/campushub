@@ -5,7 +5,9 @@ import time
 import requests
 from dotenv import load_dotenv
 
-load_dotenv()
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+DATA_DIR = os.path.join(ROOT_DIR, 'data')
+load_dotenv(os.path.join(ROOT_DIR, '.env'))
 
 TOKEN = os.getenv("SUPABASE_ACCESS_TOKEN")
 PROJECT_REF = os.getenv("SUPABASE_PROJECT_REF", "uwaddyejdswshzamhjfs")
@@ -30,13 +32,13 @@ def execute_sql(sql):
     return res.json()
 
 print("1. Loading scraped institutes and extracted courses/cutoffs...")
-with open("scraped_institutes.json", "r", encoding="utf-8") as f:
+with open(os.path.join(DATA_DIR, "scraped_institutes.json"), "r", encoding="utf-8") as f:
     scraped_institutes = json.load(f)
 
-with open("extracted_courses.json", "r", encoding="utf-8") as f:
+with open(os.path.join(DATA_DIR, "extracted_courses.json"), "r", encoding="utf-8") as f:
     extracted_courses = json.load(f)
 
-with open("extracted_cutoffs.json", "r", encoding="utf-8") as f:
+with open(os.path.join(DATA_DIR, "extracted_cutoffs.json"), "r", encoding="utf-8") as f:
     extracted_cutoffs = json.load(f)
 
 print(f"Loaded {len(scraped_institutes)} institutes, {len(extracted_courses)} courses, {len(extracted_cutoffs)} cutoffs.")

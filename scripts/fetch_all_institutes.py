@@ -1,3 +1,4 @@
+import os
 import re
 import json
 import time
@@ -6,9 +7,11 @@ import requests
 from concurrent.futures import ThreadPoolExecutor
 
 urllib3.disable_warnings()
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+DATA_DIR = os.path.join(ROOT_DIR, 'data')
 
 # 1. Parse all institutes from mahacet_institutes.html
-with open('mahacet_institutes.html', 'r', encoding='utf-8') as f:
+with open(os.path.join(DATA_DIR, 'mahacet_institutes.html'), 'r', encoding='utf-8') as f:
     html = f.read()
 
 tables = re.findall(r'<table[^>]*>(.*?)</table>', html, re.DOTALL | re.IGNORECASE)
@@ -87,9 +90,10 @@ with ThreadPoolExecutor(max_workers=25) as executor:
 
 print(f'Fetched details for {len(updated_list)} institutes in {time.time()-t0:.2f}s.')
 
-with open('scraped_institutes.json', 'w', encoding='utf-8') as f:
+out_path = os.path.join(DATA_DIR, 'scraped_institutes.json')
+with open(out_path, 'w', encoding='utf-8') as f:
     json.dump({inst['code']: inst for inst in updated_list}, f, indent=2)
 
-print('Saved to scraped_institutes.json')
+print(f'Saved to {out_path}')
 sample = updated_list[0]
 print('Sample institute:', sample)
