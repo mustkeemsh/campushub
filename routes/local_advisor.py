@@ -24,7 +24,7 @@ DATA_FILE = os.path.join(BASE_DIR, 'data', 'scraped_institutes.json')
 KB_FILE = os.path.join(BASE_DIR, 'assets', 'data', 'chatbot_cutoffs.json.gz')
 
 _lock = threading.Lock()
-_cache = {"colleges": None, "vocab": set(), "districts": set(), "regions": set(), "universities": {}}
+_cache = {"colleges": None, "vocab": set(), "vocab_list": (), "districts": set(), "regions": set(), "universities": {}}
 
 # words that are part of almost every college name or are intent words, never identify one college
 _GENERIC = {
@@ -46,6 +46,7 @@ _GENERIC = {
     'number', 'many', 'count', 'total', 'name', 'names', 'want', 'need', 'looking', 'find', 'search', 'exist',
     'available', 'offer', 'offers', 'course', 'courses', 'btech', 'be', 'degree', 'bachelor', 'year', 'first',
 }
+_GENERIC_TUPLE = tuple(_GENERIC)
 
 _BRANCH_WORDS = ['computer', 'mechanical', 'civil', 'electrical', 'electronics', 'information technology',
                  'artificial intelligence', 'data science', 'chemical', 'instrumentation', 'production']
@@ -117,19 +118,16 @@ def _load():
             loc_words.update(_tok(place))
         for c in colleges:
             vocab |= {t for t in c["tokens"] if t not in _GENERIC and t not in loc_words and len(t) > 2 and not t.isdigit()}
-        _cache.update(colleges=colleges, vocab=vocab, districts=districts, regions=regions,
+        _cache.update(colleges=colleges, vocab=vocab, vocab_list=tuple(vocab), districts=districts, regions=regions,
                       universities=unis, loc_words=loc_words)
         return colleges
 
 
-# ---------------------------------------------------------------------------
-# Finding colleges / places in a question
-# ---------------------------------------------------------------------------
 def _find_colleges(query):
     colleges = _load()
     if not colleges:
         return [], []
-    vocab, loc_words = _cache["vocab"], _cache["loc_words"]
+    vocab, vocab_list, loc_words = _cache["vocab"], _cache["vocab_list"], _cache["loc_words"]
     q_tokens = _tok(query)
 
     # 1) exact institute code (e.g. 06298 / 6298)
@@ -163,12 +161,12 @@ def _find_colleges(query):
     for t in q_tokens:
         if t in _GENERIC or t in loc_words or t.isdigit() or len(t) < 3:
             continue
-        if difflib.get_close_matches(t, list(_GENERIC), n=1, cutoff=0.86):
+        if difflib.get_close_matches(t, _GENERIC_TUPLE, n=1, cutoff=0.86):
             continue
         if t in vocab:
             keep.append(t)
         else:
-            m = difflib.get_close_matches(t, list(vocab), n=1, cutoff=0.84) if len(t) >= 5 else []
+            m = difflib.get_close_matches(t, vocab_list, n=1, cutoff=0.84) if len(t) >= 5 else []
             if m:
                 keep.append(m[0])
     if not keep:
@@ -205,7 +203,7 @@ def _seats(n):
 def _db_cutoff_lines(col, branch_filter=None, limit=6):
     """Optional: cutoffs from the CollegeHub database for this college, if it has been imported."""
     try:
-        inst = db.get_institute_by_code(col["code"]) or db.get_institute_by_code(col["code"].lstrip('0'))
+        inst = db.get_institute_by_any_code(col["code"], published_only=True)
         if not inst:
             return []
         details = db.get_institute_details(inst.get("id"), published_only=True) or {}
@@ -228,7 +226,7 @@ def _db_cutoff_lines(col, branch_filter=None, limit=6):
 def _db_extra_lines(col):
     """Fees / placements / contacts from the CollegeHub database (not in the CAP files), if imported."""
     try:
-        inst = db.get_institute_by_code(col["code"]) or db.get_institute_by_code(col["code"].lstrip('0'))
+        inst = db.get_institute_by_any_code(col["code"], published_only=True)
         if not inst:
             return []
         d = db.get_institute_details(inst.get("id"), published_only=True) or {}
@@ -370,6 +368,11 @@ _TOPICS = [
 ]
 
 _GREETING = re.compile(r'^\s*(hi|hello|hey|hii+|namaste|good (morning|afternoon|evening)|thanks|thank you|ok|okay)\b[\s!.?]*$', re.I)
+
+
+def is_greeting(query):
+    """Return True if query is a simple conversational greeting."""
+    return bool(_GREETING.match(query or ''))
 
 
 def _primer_answer(query):

@@ -27,6 +27,7 @@ from database import db
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"
+_http = requests.Session()
 
 MAX_MESSAGE_CHARS = 800
 MAX_HISTORY_MESSAGES = 8
@@ -321,9 +322,9 @@ def _top_faqs(query, limit=3):
     return scored[:limit]
 
 
-def build_context(query):
+def build_context(query, include_faqs=True):
     """Return (context_text, meta) for the student's question."""
-    meta = {"institutes": [], "faq_hits": 0}
+    meta = {"institutes": [], "faq_hits": 0, "faq_scored": []}
     blocks = []
     try:
         matched, districts = find_institutes(query)
@@ -348,14 +349,17 @@ def build_context(query):
     except Exception as exc:
         print(f"[chatbot] retrieval error: {exc}")
 
-    try:
-        faq_hits = _top_faqs(query)
-        meta["faq_hits"] = len(faq_hits)
-        if faq_hits:
-            faq_txt = "\n".join(f"  Q: {f.get('question')}\n  A: {f.get('answer')}" for _, f in faq_hits)
-            blocks.append("ADMINISTRATOR-APPROVED FAQS:\n" + faq_txt)
-    except Exception as exc:
-        print(f"[chatbot] faq retrieval error: {exc}")
+    if include_faqs:
+        try:
+            faq_hits = _top_faqs(query, limit=4)
+            meta["faq_scored"] = faq_hits
+            top_for_ctx = faq_hits[:3]
+            meta["faq_hits"] = len(top_for_ctx)
+            if top_for_ctx:
+                faq_txt = "\n".join(f"  Q: {f.get('question')}\n  A: {f.get('answer')}" for _, f in top_for_ctx)
+                blocks.append("ADMINISTRATOR-APPROVED FAQS:\n" + faq_txt)
+        except Exception as exc:
+            print(f"[chatbot] faq retrieval error: {exc}")
 
     text = "\n\n".join(b for b in blocks if b)
     if len(text) > MAX_CONTEXT_CHARS:
@@ -420,13 +424,13 @@ def _build_messages(user_message, history, context_text):
 
 
 def _call_anthropic(messages):
-    resp = requests.post(
+    resp = _http.post(
         ANTHROPIC_URL,
         headers={"x-api-key": Config.ANTHROPIC_API_KEY, "anthropic-version": ANTHROPIC_VERSION,
                  "content-type": "application/json"},
         json={"model": Config.CHATBOT_MODEL, "max_tokens": Config.CHATBOT_MAX_TOKENS,
               "system": SYSTEM_PROMPT, "messages": messages},
-        timeout=40,
+        timeout=30,
     )
     if resp.status_code != 200:
         raise RuntimeError(f"Anthropic API {resp.status_code}: {resp.text[:300]}")
@@ -437,15 +441,33 @@ def _call_anthropic(messages):
 def _call_gemini(messages):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{Config.GEMINI_MODEL}:generateContent"
     contents = [{"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]} for m in messages]
-    resp = requests.post(
+    gen_cfg = {"maxOutputTokens": Config.CHATBOT_MAX_TOKENS, "temperature": 0.4}
+    model_l = (Config.GEMINI_MODEL or "").lower()
+    if "2.5-flash" in model_l:
+        # Disable hidden reasoning tokens on 2.5-flash so responses stream back fast
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+    elif "2.5" in model_l:
+        gen_cfg["maxOutputTokens"] = max(Config.CHATBOT_MAX_TOKENS * 3, 2048)
+
+    resp = _http.post(
         url,
         headers={"x-goog-api-key": Config.GEMINI_API_KEY, "content-type": "application/json"},
         json={"system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
               "contents": contents,
-              # Gemini 2.5 models may spend part of the budget on internal reasoning, so leave extra room
-              "generationConfig": {"maxOutputTokens": max(Config.CHATBOT_MAX_TOKENS * 3, 2048), "temperature": 0.4}},
-        timeout=40,
+              "generationConfig": gen_cfg},
+        timeout=30,
     )
+    if resp.status_code == 400 and "thinkingConfig" in gen_cfg and "thinking" in resp.text.lower():
+        gen_cfg.pop("thinkingConfig", None)
+        gen_cfg["maxOutputTokens"] = max(Config.CHATBOT_MAX_TOKENS * 3, 2048)
+        resp = _http.post(
+            url,
+            headers={"x-goog-api-key": Config.GEMINI_API_KEY, "content-type": "application/json"},
+            json={"system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                  "contents": contents,
+                  "generationConfig": gen_cfg},
+            timeout=30,
+        )
     if resp.status_code != 200:
         raise RuntimeError(f"Gemini API {resp.status_code}: {resp.text[:300]}")
     data = resp.json()
@@ -457,12 +479,12 @@ def _call_gemini(messages):
 
 
 def _call_openai_compatible(messages):
-    resp = requests.post(
+    resp = _http.post(
         f"{Config.OPENAI_COMPAT_BASE_URL}/chat/completions",
         headers={"Authorization": f"Bearer {Config.OPENAI_COMPAT_API_KEY}", "content-type": "application/json"},
         json={"model": Config.OPENAI_COMPAT_MODEL, "max_tokens": Config.CHATBOT_MAX_TOKENS, "temperature": 0.4,
               "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + messages},
-        timeout=40,
+        timeout=30,
     )
     if resp.status_code != 200:
         raise RuntimeError(f"OpenAI-compatible API {resp.status_code}: {resp.text[:300]}")

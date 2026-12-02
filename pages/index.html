@@ -1156,14 +1156,18 @@
       return t;
     }
 
+    let isModalChatBusy = false;
+
     // Quick message trigger in modal
     function sendChatSample(promptText) {
+      if (isModalChatBusy) return;
       appendUserMessage(promptText);
       showBotSimulatedReply(promptText);
     }
 
     function handleChatMessageSubmit(e) {
       e.preventDefault();
+      if (isModalChatBusy) return;
       const input = document.getElementById('chatModalInput');
       const val = input.value.trim();
       if (!val) return;
@@ -1186,6 +1190,7 @@
     }
 
     async function showBotSimulatedReply(userQuery) {
+      isModalChatBusy = true;
       const container = document.getElementById('chatModalMessages');
       const typingBubble = document.createElement('div');
       typingBubble.className = 'flex items-start gap-3';
@@ -1285,6 +1290,8 @@
           </div>
         `;
         container.appendChild(errorBubble);
+      } finally {
+        isModalChatBusy = false;
       }
       container.scrollTop = container.scrollHeight;
     }

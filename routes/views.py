@@ -1,7 +1,41 @@
 import os
+import threading
 from flask import Blueprint, send_from_directory, session, redirect, url_for, current_app
 
 views_bp = Blueprint('views_bp', __name__)
+
+_warm_started = False
+_warm_lock = threading.Lock()
+
+
+def _warm_chatbot_async():
+    """Preload CAP cutoff KB and published catalog in background when pages load."""
+    global _warm_started
+    if _warm_started:
+        return
+    try:
+        if current_app.config.get('TESTING'):
+            return
+    except RuntimeError:
+        return
+    with _warm_lock:
+        if _warm_started:
+            return
+        _warm_started = True
+
+    def _run():
+        try:
+            from routes import local_advisor
+            from database import db
+            local_advisor._load()
+            local_advisor._kb()
+            if db.use_live_supabase:
+                db.get_institutes(published_only=True)
+                db.get_faqs(status='published')
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if not os.path.exists(os.path.join(BASE_DIR, 'pages', 'index.html')) and os.path.exists(os.path.join(os.getcwd(), 'pages', 'index.html')):
@@ -15,6 +49,7 @@ ASSETS_DIR = os.path.join(BASE_DIR, 'assets')
 @views_bp.route('/api/index.py')
 def home():
     """Serve the public Home page."""
+    _warm_chatbot_async()
     return send_from_directory(PAGES_DIR, 'index.html')
 
 
@@ -26,6 +61,7 @@ def home_alias():
 @views_bp.route('/faqs')
 def faqs():
     """Serve the public FAQs and Chatbot page."""
+    _warm_chatbot_async()
     return send_from_directory(PAGES_DIR, 'faqs.html')
 
 

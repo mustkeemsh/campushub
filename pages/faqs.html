@@ -857,10 +857,11 @@
                 <div class="w-8 h-8 rounded-xl bg-secondary-container text-secondary flex items-center justify-center shrink-0 mt-0.5">
                   <span class="material-symbols-outlined text-sm">smart_toy</span>
                 </div>
-                <div class="p-3.5 rounded-2xl rounded-tl-sm bg-surface-container-lowest shadow-xs border border-surface-container-high flex items-center gap-1.5">
+                <div class="p-3.5 rounded-2xl rounded-tl-sm bg-surface-container-lowest shadow-xs border border-surface-container-high flex items-center gap-1.5 text-xs text-on-surface-variant">
                   <span class="w-2 h-2 rounded-full bg-secondary animate-bounce"></span>
                   <span class="w-2 h-2 rounded-full bg-secondary animate-bounce [animation-delay:0.2s]"></span>
                   <span class="w-2 h-2 rounded-full bg-secondary animate-bounce [animation-delay:0.4s]"></span>
+                  <span class="ml-1">Thinking...</span>
                 </div>
               </div>
             </div>
@@ -1132,7 +1133,13 @@
         });
       }
 
+      let isChatBusy = false;
+      const sendChatBtn = document.getElementById('send-chat-btn');
+
       async function handleQuery(rawQuery) {
+        if (isChatBusy) return;
+        isChatBusy = true;
+        if (sendChatBtn) sendChatBtn.disabled = true;
         appendUserMessage(rawQuery);
         typingIndicator.classList.remove('hidden');
         scrollChatToBottom();
@@ -1235,6 +1242,9 @@
               <p>Unable to connect with the college assistance service. You can browse the FAQ cards directly or contact our admissions office.</p>
             </div>
           `);
+        } finally {
+          isChatBusy = false;
+          if (sendChatBtn) sendChatBtn.disabled = false;
         }
       }
 

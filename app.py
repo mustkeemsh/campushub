@@ -116,7 +116,10 @@ def start_fallback_port_3000_forwarder():
 
 
 if __name__ == '__main__':
+    import threading
+    from routes.views import _warm_chatbot_async
     port = int(os.environ.get('PORT', 5000))
     start_fallback_port_3000_forwarder()
+    threading.Thread(target=lambda: app.app_context().push() or _warm_chatbot_async(), daemon=True).start()
     print(f"Starting CollegeHub on http://127.0.0.1:{port}")
     app.run(host='0.0.0.0', port=port, debug=True, use_reloader=False)

@@ -3,6 +3,8 @@ import io
 import csv
 import re
 import uuid
+import time
+import threading
 from datetime import datetime, timedelta
 from werkzeug.security import generate_password_hash, check_password_hash
 from config import Config
@@ -221,6 +223,8 @@ class Database:
     def __init__(self):
         self.supabase_client = None
         self.use_live_supabase = False
+        self._cache_lock = threading.Lock()
+        self._read_cache = {}
 
         if HAS_SUPABASE_LIB and Config.SUPABASE_URL and Config.SUPABASE_KEY:
             try:
@@ -494,6 +498,40 @@ class Database:
         self._local_faqs = seed_items
 
     # ------------------------------------------------------------------------
+    # Thread-safe TTL read cache for live Supabase queries
+    # ------------------------------------------------------------------------
+    def _cache_get(self, key, ttl=180.0):
+        """Return cached value for live Supabase reads within ttl, else None."""
+        if not self.use_live_supabase:
+            return None
+        now = time.monotonic()
+        with self._cache_lock:
+            entry = self._read_cache.get(key)
+            if not entry:
+                return None
+            ts, val = entry
+            if now - ts > ttl:
+                self._read_cache.pop(key, None)
+                return None
+            return val
+
+    def _cache_set(self, key, value):
+        """Store a cached read value for live Supabase."""
+        if not self.use_live_supabase:
+            return
+        with self._cache_lock:
+            self._read_cache[key] = (time.monotonic(), value)
+
+    def invalidate_cache(self, prefix=None):
+        """Clear cached Supabase read entries (all or matching prefix)."""
+        with self._cache_lock:
+            if not prefix:
+                self._read_cache.clear()
+            else:
+                for k in [k for k in self._read_cache if k.startswith(prefix)]:
+                    self._read_cache.pop(k, None)
+
+    # ------------------------------------------------------------------------
     # Public & Admin FAQ Query Operations
     # ------------------------------------------------------------------------
     def get_faqs(self, status=None, category=None, search=None, is_active=None):
@@ -507,13 +545,19 @@ class Database:
 
         if self.use_live_supabase:
             try:
-                query = self.supabase_client.table("faqs").select("*")
+                all_faqs = self._cache_get("faqs:all", ttl=120.0)
+                if all_faqs is None:
+                    response = self.supabase_client.table("faqs").select("*").order("created_at", desc=True).execute()
+                    all_faqs = response.data or []
+                    self._cache_set("faqs:all", all_faqs)
+
+                faqs = [dict(f) for f in all_faqs]
                 if status:
-                    query = query.eq("status", status.lower())
+                    st = status.lower()
+                    faqs = [f for f in faqs if (f.get("status") or "").lower() == st]
                 if category and category.lower() != "all":
-                    query = query.eq("category", category.lower())
-                response = query.order("created_at", desc=True).execute()
-                faqs = response.data or []
+                    cat = category.lower()
+                    faqs = [f for f in faqs if (f.get("category") or "").lower() == cat]
                 
                 # Filter by is_active (handles both schemas seamlessly)
                 if is_active is not None:
@@ -526,10 +570,10 @@ class Database:
                     s = search.lower().strip()
                     faqs = [
                         f for f in faqs
-                        if s in f.get("question", "").lower() 
-                        or s in f.get("answer", "").lower() 
-                        or s in f.get("keywords", "").lower()
-                        or s in f.get("category", "").lower()
+                        if s in (f.get("question") or "").lower() 
+                        or s in (f.get("answer") or "").lower() 
+                        or s in (f.get("keywords") or "").lower()
+                        or s in (f.get("category") or "").lower()
                     ]
                 return faqs
             except Exception as e:
@@ -564,6 +608,11 @@ class Database:
     def get_faq_by_id(self, faq_id):
         """Find a single FAQ by its ID."""
         if self.use_live_supabase and _is_valid_uuid(faq_id):
+            cached_faqs = self._cache_get("faqs:all", ttl=120.0)
+            if cached_faqs is not None:
+                hit = next((dict(f) for f in cached_faqs if str(f.get("id")) == str(faq_id)), None)
+                if hit:
+                    return hit
             try:
                 res = self.supabase_client.table("faqs").select("*").eq("id", str(faq_id)).execute()
                 if res.data:
@@ -643,6 +692,7 @@ class Database:
             try:
                 res = self.supabase_client.table("faqs").insert(new_item).execute()
                 if res.data:
+                    self.invalidate_cache("faqs:")
                     self.log_audit(generated_id, "create", new_item, admin_id, admin_username)
                     return res.data[0]
             except Exception as e:
@@ -652,6 +702,7 @@ class Database:
                     try:
                         res = self.supabase_client.table("faqs").insert(fallback_item).execute()
                         if res.data:
+                            self.invalidate_cache("faqs:")
                             self.log_audit(generated_id, "create", fallback_item, admin_id, admin_username)
                             return res.data[0]
                     except Exception as e2:
@@ -698,6 +749,7 @@ class Database:
             try:
                 res = self.supabase_client.table("faqs").update(fields_to_update).eq("id", str(faq_id)).execute()
                 if res.data:
+                    self.invalidate_cache("faqs:")
                     self.log_audit(faq_id, action, fields_to_update, admin_id, admin_username)
                     return res.data[0]
             except Exception as e:
@@ -707,6 +759,7 @@ class Database:
                     try:
                         res = self.supabase_client.table("faqs").update(fallback_update).eq("id", str(faq_id)).execute()
                         if res.data:
+                            self.invalidate_cache("faqs:")
                             self.log_audit(faq_id, action, fallback_update, admin_id, admin_username)
                             return res.data[0]
                     except Exception as e2:
@@ -735,6 +788,7 @@ class Database:
         if self.use_live_supabase and _is_valid_uuid(faq_id):
             try:
                 self.supabase_client.table("faqs").delete().eq("id", str(faq_id)).execute()
+                self.invalidate_cache("faqs:")
                 return True
             except Exception as e:
                 print(f"Supabase delete_faq error: {e}")
@@ -748,6 +802,19 @@ class Database:
         item = self.get_faq_by_id(faq_id)
         if item:
             new_views = (item.get("views_count") or 0) + 1
+            if self.use_live_supabase and _is_valid_uuid(faq_id):
+                try:
+                    self.supabase_client.table("faqs").update({"views_count": new_views}).eq("id", str(faq_id)).execute()
+                    with self._cache_lock:
+                        cached = self._read_cache.get("faqs:all")
+                        if cached:
+                            for f in cached[1]:
+                                if str(f.get("id")) == str(faq_id):
+                                    f["views_count"] = new_views
+                                    break
+                    return new_views
+                except Exception as e:
+                    print(f"Supabase increment_views error: {e}")
             self.update_faq(faq_id, {"views_count": new_views})
             return new_views
         return 0
@@ -1743,28 +1810,50 @@ class Database:
         Enforces: only published institutes visible to public callers.
         """
         if self.use_live_supabase:
-            try:
-                query = self.supabase_client.table("institutes").select("*")
-                if published_only:
-                    query = query.eq("is_published", True)
+            cache_key = f"institutes:{bool(published_only)}"
+            institutes = self._cache_get(cache_key, ttl=300.0)
+            if institutes is None:
+                try:
+                    query = self.supabase_client.table("institutes").select("*")
+                    if published_only:
+                        query = query.eq("is_published", True)
+                    res = query.order("institute_name").execute()
+                    if res.data is not None:
+                        institutes = res.data
+                        self._cache_set(cache_key, institutes)
+                        self._cache_set(
+                            f"inst_by_id:{bool(published_only)}",
+                            {str(i.get("id")): i for i in institutes if i.get("id")},
+                        )
+                        by_code = {}
+                        by_stripped = {}
+                        for i in institutes:
+                            c = str(i.get("institute_code") or "").strip().lower()
+                            if c:
+                                by_code.setdefault(c, i)
+                                by_stripped.setdefault(c.lstrip("0") or c, i)
+                        self._cache_set(f"inst_by_code:{bool(published_only)}", (by_code, by_stripped))
+                except Exception as e:
+                    print(f"Supabase institutes query error: {e}. Falling back to internal store.")
+                    institutes = None
+
+            if institutes is not None:
+                filtered = [dict(i) for i in institutes]
                 if district:
-                    query = query.ilike("district", f"%{district}%")
+                    d_low = district.lower()
+                    filtered = [i for i in filtered if d_low in (i.get("district") or "").lower()]
                 if institute_type:
-                    query = query.ilike("institute_type", f"%{institute_type}%")
-                res = query.order("institute_name").execute()
-                if res.data is not None:
-                    institutes = res.data
-                    if search:
-                        s = search.lower()
-                        institutes = [
-                            i for i in institutes 
-                            if s in (i.get("institute_name") or "").lower() 
-                            or s in (i.get("institute_code") or "").lower()
-                            or s in (i.get("district") or "").lower()
-                        ]
-                    return institutes
-            except Exception as e:
-                print(f"Supabase institutes query error: {e}. Falling back to internal store.")
+                    t_low = institute_type.lower()
+                    filtered = [i for i in filtered if t_low in (i.get("institute_type") or "").lower()]
+                if search:
+                    s = search.lower()
+                    filtered = [
+                        i for i in filtered
+                        if s in (i.get("institute_name") or "").lower()
+                        or s in (i.get("institute_code") or "").lower()
+                        or s in (i.get("district") or "").lower()
+                    ]
+                return filtered
 
         institutes = list(self._local_institutes)
         if published_only:
@@ -1786,13 +1875,39 @@ class Database:
 
     def get_institute_by_id(self, institute_id, published_only=True):
         """Find institute by UUID."""
+        by_id = self._cache_get(f"inst_by_id:{bool(published_only)}", ttl=300.0)
+        if by_id is not None:
+            hit = by_id.get(str(institute_id))
+            return dict(hit) if hit else None
         institutes = self.get_institutes(published_only=published_only)
         return next((i for i in institutes if str(i.get("id")) == str(institute_id)), None)
 
     def get_institute_by_code(self, institute_code, published_only=True):
         """Find institute by official institute_code."""
+        key = str(institute_code or "").strip().lower()
+        pair = self._cache_get(f"inst_by_code:{bool(published_only)}", ttl=300.0)
+        if pair is not None:
+            hit = pair[0].get(key)
+            return dict(hit) if hit else None
         institutes = self.get_institutes(published_only=published_only)
-        return next((i for i in institutes if str(i.get("institute_code")).strip().lower() == str(institute_code).strip().lower()), None)
+        return next((i for i in institutes if str(i.get("institute_code")).strip().lower() == key), None)
+
+    def get_institute_by_any_code(self, institute_code, published_only=True):
+        """Find institute by exact code or leading-zero-normalized variant in one cached lookup."""
+        key = str(institute_code or "").strip().lower()
+        stripped = key.lstrip("0") or key
+        if self.use_live_supabase:
+            pair = self._cache_get(f"inst_by_code:{bool(published_only)}", ttl=300.0)
+            if pair is None:
+                self.get_institutes(published_only=published_only)
+                pair = self._cache_get(f"inst_by_code:{bool(published_only)}", ttl=300.0)
+            if pair is not None:
+                by_code, by_stripped = pair
+                hit = by_code.get(key) or by_code.get(stripped) or by_stripped.get(stripped)
+                return dict(hit) if hit else None
+        return self.get_institute_by_code(institute_code, published_only=published_only) or (
+            self.get_institute_by_code(stripped, published_only=published_only) if stripped != key else None
+        )
 
     def get_institute_contacts(self, institute_id, published_only=True):
         """Retrieve contacts (admissions phone, email, etc.) for an institute."""
@@ -2039,6 +2154,68 @@ class Database:
             return None
 
         actual_id = inst.get("id")
+        cache_key = f"institute_details:{actual_id}:{bool(published_only)}"
+        cached = self._cache_get(cache_key, ttl=300.0)
+        if cached is not None:
+            return cached
+
+        # Fast path for live Supabase: fetch entire institute graph in a single nested query
+        if self.use_live_supabase and _is_valid_uuid(actual_id):
+            try:
+                select_expr = (
+                    "*, "
+                    "institute_contacts(*), "
+                    "courses(*, cutoffs(*), fee_records(*)), "
+                    "placement_stats(*), "
+                    "institute_amenities(*, amenities(*)), "
+                    "source_documents(*)"
+                )
+                query = self.supabase_client.table("institutes").select(select_expr).eq("id", str(actual_id))
+                if published_only:
+                    query = query.eq("is_published", True)
+                res = query.execute()
+                if res.data:
+                    row = dict(res.data[0])
+                    raw_contacts = row.pop("institute_contacts", None) or []
+                    raw_courses = row.pop("courses", None) or []
+                    raw_placements = row.pop("placement_stats", None) or []
+                    raw_amenities = row.pop("institute_amenities", None) or []
+                    source_doc = row.pop("source_documents", None)
+                    if isinstance(source_doc, list):
+                        source_doc = source_doc[0] if source_doc else None
+
+                    contacts = [c for c in raw_contacts if not published_only or c.get("is_published") is True]
+                    courses = []
+                    for c in raw_courses:
+                        if published_only and c.get("is_published") is not True:
+                            continue
+                        course_item = dict(c)
+                        raw_cutoffs = course_item.pop("cutoffs", None) or []
+                        raw_fees = course_item.pop("fee_records", None) or []
+                        cutoffs = [x for x in raw_cutoffs if not published_only or x.get("is_published") is True]
+                        cutoffs.sort(key=lambda x: float(x.get("cutoff_value") or 0), reverse=True)
+                        fees = [f for f in raw_fees if not published_only or f.get("is_published") is True]
+                        course_item["cutoffs"] = cutoffs
+                        course_item["fees"] = fees
+                        courses.append(course_item)
+                    courses.sort(key=lambda x: (x.get("course_name") or ""))
+
+                    placements = [p for p in raw_placements if not published_only or p.get("is_published") is True]
+                    amenities = [a for a in raw_amenities if not published_only or a.get("is_published") is True]
+
+                    result = {
+                        "institute": row,
+                        "contacts": contacts,
+                        "courses": courses,
+                        "placement_stats": placements,
+                        "amenities": amenities,
+                        "source_document": source_doc
+                    }
+                    self._cache_set(cache_key, result)
+                    return result
+            except Exception as e:
+                print(f"Supabase nested get_institute_details fallback: {e}")
+
         contacts = self.get_institute_contacts(actual_id, published_only=published_only)
         courses = self.get_courses(institute_id=actual_id, published_only=published_only)
         for c in courses:
@@ -2054,7 +2231,7 @@ class Database:
             docs = self.get_source_documents(verified_only=False)
             source_doc = next((d for d in docs if str(d.get("id")) == str(inst.get("source_id"))), None)
 
-        return {
+        result = {
             "institute": inst,
             "contacts": contacts,
             "courses": courses,
@@ -2062,6 +2239,8 @@ class Database:
             "amenities": amenities,
             "source_document": source_doc
         }
+        self._cache_set(cache_key, result)
+        return result
 
     def get_approved_cutoffs(self, exam=None, score_type=None, branch_code=None, category=None, score=None, branches=None, admission_route="BTECH_FIRST_YEAR"):
         """
@@ -3112,6 +3291,7 @@ class Database:
             changes={"batch_id": batch_id, "approved_records": approved_count},
             admin_username=admin_username
         )
+        self.invalidate_cache()
 
         return {
             "batch_id": batch_id,
@@ -3187,6 +3367,7 @@ class Database:
                 target = c
                 break
 
+        self.invalidate_cache()
         return target
 
     # =========================================================================

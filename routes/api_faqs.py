@@ -1,4 +1,5 @@
 import re
+import threading
 from flask import Blueprint, request, jsonify
 from database import db
 from config import Config
@@ -210,19 +211,19 @@ def get_categories():
     })
 
 
-def _faq_only_response(user_message, ai_unavailable=False, context_text="", meta=None):
-    """Original behaviour: answer strictly from administrator-approved FAQs."""
-    published_faqs = db.get_faqs(status='published')
-    scored_faqs = []
-    for faq in published_faqs:
-        score = calculate_match_score(user_message, faq)
-        if score > 0:
-            scored_faqs.append((score, faq))
-    scored_faqs.sort(key=lambda x: x[0], reverse=True)
+def _increment_views_async(faq_id):
+    """Increment FAQ view counter without blocking the chatbot HTTP response."""
+    if not faq_id:
+        return
+    if db.use_live_supabase:
+        threading.Thread(target=db.increment_views, args=(faq_id,), daemon=True).start()
+    else:
+        db.increment_views(faq_id)
 
-    CONFIDENCE_THRESHOLD = 3.0
 
-    # Key-free advisor: colleges from the CAP institute list + admissions primer
+def _faq_only_response(user_message, ai_unavailable=False, context_text=None, meta=None):
+    """Original behaviour: answer from local CAP advisor, approved FAQs, or DB summary."""
+    # 1. Key-free advisor first (instant in-memory CAP data & primer; zero FAQ scan needed on hit)
     try:
         local = local_advisor.answer(user_message)
     except Exception as exc:
@@ -238,9 +239,20 @@ def _faq_only_response(user_message, ai_unavailable=False, context_text="", meta
             "disclaimer": "Based on the CAP institute list and verified CollegeHub records."
         })
 
+    # 2. Match strictly against administrator-approved published FAQs
+    published_faqs = db.get_faqs(status='published')
+    scored_faqs = []
+    for faq in published_faqs:
+        score = calculate_match_score(user_message, faq)
+        if score > 0:
+            scored_faqs.append((score, faq))
+    scored_faqs.sort(key=lambda x: x[0], reverse=True)
+
+    CONFIDENCE_THRESHOLD = 3.0
+
     if scored_faqs and scored_faqs[0][0] >= CONFIDENCE_THRESHOLD:
         best_score, best_faq = scored_faqs[0]
-        db.increment_views(best_faq.get('id'))
+        _increment_views_async(best_faq.get('id'))
         related = [
             {"id": f.get("id"), "question": f.get("question"), "category": f.get("category")}
             for sc, f in scored_faqs[1:4] if sc >= (CONFIDENCE_THRESHOLD * 0.7)
@@ -260,6 +272,10 @@ def _faq_only_response(user_message, ai_unavailable=False, context_text="", meta
             "related": related,
             "disclaimer": "This answer is verified and approved by the college administration."
         })
+
+    # 3. Lazily check DB institute summary only if neither local advisor nor FAQs matched
+    if context_text is None:
+        context_text, meta = build_context(user_message, include_faqs=False)
 
     summary = database_summary_answer(context_text, meta or {})
     if summary:
@@ -293,10 +309,9 @@ def chat_assistant():
 
     Request JSON: {"message": "...", "history": [{"role": "user"|"assistant", "content": "..."}]}
 
-    With ANTHROPIC_API_KEY configured, the question is answered by an AI model that is
-    grounded in verified CollegeHub database records and approved FAQs (see
-    routes/chatbot_service.py). Without a key, or if the AI call fails, the endpoint
-    falls back to the approved-FAQ matcher so the chatbot keeps working.
+    With an AI key configured, the question is answered by an AI model grounded in verified
+    CollegeHub database records and approved FAQs (see routes/chatbot_service.py). Without a key,
+    or if the AI call fails, the endpoint immediately uses key-free CAP advisor / approved FAQs.
     """
     data = request.get_json(silent=True) or {}
     user_message = str(data.get('message', '')).strip()
@@ -313,16 +328,20 @@ def chat_assistant():
             "message": "You're sending messages too quickly. Please wait a moment and try again."
         }), 429
 
-    context_text, meta = build_context(user_message)
-    try:
-        extra = local_advisor.context_for_ai(user_message)
-        if extra:
-            context_text = (context_text + "\n\nCAP INSTITUTE LIST (official institute data):\n" + extra).strip()
-    except Exception as exc:
-        print(f"[chatbot] local context error: {exc}")
-
+    # Skip building expensive LLM context when no AI provider key is configured
     if not ai_enabled():
-        return _faq_only_response(user_message, ai_unavailable=True, context_text=context_text, meta=meta)
+        return _faq_only_response(user_message, ai_unavailable=True)
+
+    if local_advisor.is_greeting(user_message):
+        context_text, meta = "", {"institutes": [], "faq_hits": 0, "faq_scored": []}
+    else:
+        context_text, meta = build_context(user_message)
+        try:
+            extra = local_advisor.context_for_ai(user_message)
+            if extra:
+                context_text = (context_text + "\n\nCAP INSTITUTE LIST (official institute data):\n" + extra).strip()
+        except Exception as exc:
+            print(f"[chatbot] local context error: {exc}")
 
     try:
         answer = generate_ai_answer(user_message, data.get('history'), context_text)
@@ -330,8 +349,11 @@ def chat_assistant():
         print(f"[chatbot] AI call failed, using fallback: {exc}")
         return _faq_only_response(user_message, ai_unavailable=True, context_text=context_text, meta=meta)
 
+    faq_scored = meta.get("faq_scored")
+    if faq_scored is None:
+        faq_scored = _top_faqs(user_message, limit=4)
     related = []
-    for sc, f in _top_faqs(user_message, limit=4):
+    for sc, f in faq_scored:
         if sc >= 3.0 * 0.7:
             related.append({"id": f.get("id"), "question": f.get("question"), "category": f.get("category")})
 
