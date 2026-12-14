@@ -1,5 +1,5 @@
 """
-CampusHub - Import DSY CAP Round 1 Cutoffs (2026-27) from 9c529bfc-f112-433a-8ede-91b8e7b26fbf.pdf to Supabase
+CampusHub - Import DSY CAP Round 1 Cutoffs (2026-27) from UG_DSE_CAP2_Cutoff_All_Institutes_2026_27.pdf to Supabase
 =================================================================================================================
 Imports official Maharashtra State CET Cell Direct Second Year Engineering (DSE) 
 CAP Round 1 allotment cutoff records into Supabase PostgreSQL.

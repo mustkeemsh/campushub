@@ -29,7 +29,7 @@ def _warm_chatbot_async():
             from database import db
             local_advisor._load()
             local_advisor._kb()
-            if db.use_live_supabase:
+            if db._supabase_ok():
                 db.get_institutes(published_only=True)
                 db.get_faqs(status='published')
         except Exception:

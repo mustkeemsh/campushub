@@ -321,7 +321,7 @@ def login():
     if role in ('admin', 'advisor') or identifier.lower() == 'admin':
         # Verify credentials against secure hash
         is_admin_valid = db.verify_admin(identifier, password)
-        if not is_admin_valid and identifier.lower() == 'admin':
+        if not is_admin_valid:
             return jsonify({
                 "status": "error",
                 "message": "Invalid administrator username or password. Please verify your credentials."

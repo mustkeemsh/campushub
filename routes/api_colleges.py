@@ -21,17 +21,15 @@ def list_institutes():
         published_only=True
     )
 
-    # Enrich with summary counts
+    # Enrich with batched summary counts (eliminates N+1 per-institute queries)
+    counts = db.get_institute_summary_counts(published_only=True)
     enriched = []
     for inst in institutes:
-        inst_id = inst.get("id")
-        contacts = db.get_institute_contacts(inst_id, published_only=True)
-        courses = db.get_courses(institute_id=inst_id, published_only=True)
-        amenities = db.get_institute_amenities(inst_id, published_only=True)
+        inst_id = str(inst.get("id") or "")
         item = dict(inst)
-        item["contacts_count"] = len(contacts)
-        item["courses_count"] = len(courses)
-        item["amenities_count"] = len(amenities)
+        item["contacts_count"] = counts["contacts"].get(inst_id, 0)
+        item["courses_count"] = counts["courses"].get(inst_id, 0)
+        item["amenities_count"] = counts["amenities"].get(inst_id, 0)
         enriched.append(item)
 
     return jsonify({

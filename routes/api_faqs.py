@@ -215,7 +215,7 @@ def _increment_views_async(faq_id):
     """Increment FAQ view counter without blocking the chatbot HTTP response."""
     if not faq_id:
         return
-    if db.use_live_supabase:
+    if db._supabase_ok():
         threading.Thread(target=db.increment_views, args=(faq_id,), daemon=True).start()
     else:
         db.increment_views(faq_id)

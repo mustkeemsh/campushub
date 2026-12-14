@@ -1,4 +1,5 @@
 *.pdf
+*.pptx
 *.db
 data/raw_pdfs/
 data/extracted_*.json

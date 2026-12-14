@@ -5,7 +5,7 @@ import uuid
 import pypdf
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-PDF_PATH = os.path.join(ROOT_DIR, "data", "raw_pdfs", "9c529bfc-f112-433a-8ede-91b8e7b26fbf.pdf")
+PDF_PATH = os.path.join(ROOT_DIR, "data", "raw_pdfs", "UG_DSE_CAP2_Cutoff_All_Institutes_2026_27.pdf")
 OUTPUT_JSON = os.path.join(ROOT_DIR, "assets", "data", "dsy_2026_cap_cutoffs.json")
 
 def normalize_branch(course_name):

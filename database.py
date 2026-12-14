@@ -225,6 +225,7 @@ class Database:
         self.use_live_supabase = False
         self._cache_lock = threading.Lock()
         self._read_cache = {}
+        self._supabase_backoff_until = 0.0
 
         if HAS_SUPABASE_LIB and Config.SUPABASE_URL and Config.SUPABASE_KEY:
             try:
@@ -531,6 +532,53 @@ class Database:
                 for k in [k for k in self._read_cache if k.startswith(prefix)]:
                     self._read_cache.pop(k, None)
 
+    @staticmethod
+    def _is_network_error(exc):
+        """Return True when an exception indicates DNS, socket, or network connectivity failure."""
+        cur = exc
+        seen = set()
+        while cur is not None and id(cur) not in seen:
+            seen.add(id(cur))
+            if isinstance(cur, (OSError, TimeoutError)):
+                return True
+            msg = str(cur).lower()
+            if any(tok in msg for tok in (
+                "getaddrinfo failed",
+                "name or service not known",
+                "temporary failure in name resolution",
+                "nodename nor servname",
+                "connecterror",
+                "connecttimeout",
+                "readtimeout",
+                "connection refused",
+                "connection reset",
+                "network is unreachable",
+                "failed to resolve",
+                "max retries exceeded",
+                "timed out",
+                "remoteprotocolerror",
+            )):
+                return True
+            cur = getattr(cur, "__cause__", None) or getattr(cur, "__context__", None)
+        return False
+
+    def _supabase_ok(self):
+        """Return True when live Supabase is enabled and not inside a network-failure backoff window."""
+        if not self.use_live_supabase or not self.supabase_client:
+            return False
+        return time.monotonic() >= getattr(self, "_supabase_backoff_until", 0.0)
+
+    def _trip_supabase_backoff(self, exc, cooldown=60.0):
+        """Temporarily pause live Supabase calls after a DNS/network failure to avoid repeated timeouts."""
+        if self._is_network_error(exc):
+            now = time.monotonic()
+            was_active = now < getattr(self, "_supabase_backoff_until", 0.0)
+            self._supabase_backoff_until = now + cooldown
+            if not was_active:
+                print(f"Supabase network unavailable ({exc}). Using local store for {int(cooldown)}s.")
+            return True
+        return False
+
     # ------------------------------------------------------------------------
     # Public & Admin FAQ Query Operations
     # ------------------------------------------------------------------------
@@ -543,7 +591,7 @@ class Database:
         if status == 'published' and is_active is None:
             is_active = True
 
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 all_faqs = self._cache_get("faqs:all", ttl=120.0)
                 if all_faqs is None:
@@ -577,6 +625,7 @@ class Database:
                     ]
                 return faqs
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase get_faqs error: {e}. Falling back to local store.")
 
         # Local fallback execution
@@ -607,7 +656,7 @@ class Database:
 
     def get_faq_by_id(self, faq_id):
         """Find a single FAQ by its ID."""
-        if self.use_live_supabase and _is_valid_uuid(faq_id):
+        if self._supabase_ok() and _is_valid_uuid(faq_id):
             cached_faqs = self._cache_get("faqs:all", ttl=120.0)
             if cached_faqs is not None:
                 hit = next((dict(f) for f in cached_faqs if str(f.get("id")) == str(faq_id)), None)
@@ -618,6 +667,7 @@ class Database:
                 if res.data:
                     return res.data[0]
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase get_faq_by_id error: {e}")
 
         for f in self._local_faqs:
@@ -636,23 +686,23 @@ class Database:
             "changes": changes or {},
             "created_at": datetime.utcnow().isoformat() + "Z"
         }
-        if self.use_live_supabase and entry.get("faq_id"):
+        if self._supabase_ok() and entry.get("faq_id"):
             try:
                 self.supabase_client.table("faq_audit_log").insert(entry).execute()
             except Exception as e:
-                pass
+                self._trip_supabase_backoff(e)
         self._local_audit_logs.insert(0, entry)
         return entry
 
     def get_audit_logs(self, limit=50):
         """Retrieve recent administrative audit logs."""
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("faq_audit_log").select("*").order("created_at", desc=True).limit(limit).execute()
                 if res.data:
                     return res.data
             except Exception as e:
-                pass
+                self._trip_supabase_backoff(e)
         return self._local_audit_logs[:limit]
 
     def create_faq(self, data, admin_id=None, admin_username=None):
@@ -688,7 +738,7 @@ class Database:
             "updated_at": now_iso
         }
 
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("faqs").insert(new_item).execute()
                 if res.data:
@@ -696,6 +746,7 @@ class Database:
                     self.log_audit(generated_id, "create", new_item, admin_id, admin_username)
                     return res.data[0]
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 err_str = str(e)
                 if "is_active" in err_str or "created_by" in err_str:
                     fallback_item = {k: v for k, v in new_item.items() if k not in ("is_active", "created_by", "updated_by")}
@@ -745,7 +796,7 @@ class Database:
         if "status" in data and len(data) == 1:
             action = "publish" if data["status"] == "published" else ("deactivate" if data["status"] == "inactive" else "status_change")
 
-        if self.use_live_supabase and _is_valid_uuid(faq_id):
+        if self._supabase_ok() and _is_valid_uuid(faq_id):
             try:
                 res = self.supabase_client.table("faqs").update(fields_to_update).eq("id", str(faq_id)).execute()
                 if res.data:
@@ -753,6 +804,7 @@ class Database:
                     self.log_audit(faq_id, action, fields_to_update, admin_id, admin_username)
                     return res.data[0]
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 err_str = str(e)
                 if "is_active" in err_str or "updated_by" in err_str:
                     fallback_update = {k: v for k, v in fields_to_update.items() if k not in ("is_active", "updated_by")}
@@ -785,12 +837,13 @@ class Database:
         """Delete an FAQ record with audit logging."""
         self.log_audit(faq_id, "delete", {}, admin_id, admin_username)
 
-        if self.use_live_supabase and _is_valid_uuid(faq_id):
+        if self._supabase_ok() and _is_valid_uuid(faq_id):
             try:
                 self.supabase_client.table("faqs").delete().eq("id", str(faq_id)).execute()
                 self.invalidate_cache("faqs:")
                 return True
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase delete_faq error: {e}")
 
         initial_len = len(self._local_faqs)
@@ -802,7 +855,7 @@ class Database:
         item = self.get_faq_by_id(faq_id)
         if item:
             new_views = (item.get("views_count") or 0) + 1
-            if self.use_live_supabase and _is_valid_uuid(faq_id):
+            if self._supabase_ok() and _is_valid_uuid(faq_id):
                 try:
                     self.supabase_client.table("faqs").update({"views_count": new_views}).eq("id", str(faq_id)).execute()
                     with self._cache_lock:
@@ -814,6 +867,7 @@ class Database:
                                     break
                     return new_views
                 except Exception as e:
+                    self._trip_supabase_backoff(e)
                     print(f"Supabase increment_views error: {e}")
             self.update_faq(faq_id, {"views_count": new_views})
             return new_views
@@ -869,7 +923,7 @@ class Database:
         p = password.strip()
 
         # Check live Supabase admin_users table if active
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("admin_users").select("*").eq("username", u).execute()
                 if res.data and len(res.data) > 0:
@@ -879,6 +933,7 @@ class Database:
                         return True
                     return False
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase admin verify error: {e}")
 
         # Fallback to configured hashed administrator password
@@ -1756,7 +1811,7 @@ class Database:
 
     def get_all_cutoffs(self, status=None, is_active=None):
         """Retrieve cutoff records with optional status and active filters."""
-        if self.use_live_supabase and getattr(self, "_has_college_cutoffs_table", True):
+        if self._supabase_ok() and getattr(self, "_has_college_cutoffs_table", True):
             try:
                 query = self.supabase_client.table("college_cutoffs").select("*")
                 if status:
@@ -1767,6 +1822,7 @@ class Database:
                 if res.data is not None:
                     return res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 err_str = str(e)
                 if "PGRST205" in err_str or "Could not find the table" in err_str:
                     self._has_college_cutoffs_table = False
@@ -1788,7 +1844,7 @@ class Database:
     # ------------------------------------------------------------------------
     def get_source_documents(self, verified_only=True):
         """Retrieve verified official source documents retaining provenance."""
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 query = self.supabase_client.table("source_documents").select("*")
                 if verified_only:
@@ -1797,6 +1853,7 @@ class Database:
                 if res.data is not None:
                     return res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase source_documents query error: {e}. Falling back to internal store.")
 
         docs = list(self._local_source_documents)
@@ -1812,7 +1869,7 @@ class Database:
         if self.use_live_supabase:
             cache_key = f"institutes:{bool(published_only)}"
             institutes = self._cache_get(cache_key, ttl=300.0)
-            if institutes is None:
+            if institutes is None and self._supabase_ok():
                 try:
                     query = self.supabase_client.table("institutes").select("*")
                     if published_only:
@@ -1834,6 +1891,7 @@ class Database:
                                 by_stripped.setdefault(c.lstrip("0") or c, i)
                         self._cache_set(f"inst_by_code:{bool(published_only)}", (by_code, by_stripped))
                 except Exception as e:
+                    self._trip_supabase_backoff(e)
                     print(f"Supabase institutes query error: {e}. Falling back to internal store.")
                     institutes = None
 
@@ -1911,7 +1969,7 @@ class Database:
 
     def get_institute_contacts(self, institute_id, published_only=True):
         """Retrieve contacts (admissions phone, email, etc.) for an institute."""
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 query = self.supabase_client.table("institute_contacts").select("*").eq("institute_id", institute_id)
                 if published_only:
@@ -1920,6 +1978,7 @@ class Database:
                 if res.data is not None:
                     return res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase contacts query error: {e}.")
 
         contacts = [c for c in self._local_institute_contacts if str(c.get("institute_id")) == str(institute_id)]
@@ -1932,7 +1991,7 @@ class Database:
         Retrieve courses filtered by institute, admission route, and year.
         Crucial: admission_route (BTECH_FIRST_YEAR, BTECH_DSY, DIPLOMA_AFTER_SSC) is segregated from cutoffs.seat_pool.
         """
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 query = self.supabase_client.table("courses").select("*")
                 if published_only:
@@ -1947,6 +2006,7 @@ class Database:
                 if res.data is not None:
                     return res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase courses query error: {e}.")
 
         courses = list(self._local_courses)
@@ -1965,7 +2025,7 @@ class Database:
         Retrieve all distinct saved branches across published courses with course counts and branch metadata.
         """
         counts = {}
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 # Aggregate or query branch from courses
                 page = 0
@@ -1981,6 +2041,7 @@ class Database:
                         break
                     page += 1
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase branches count warning: {e}. Falling back to courses.")
 
         if not counts:
@@ -2005,7 +2066,7 @@ class Database:
         Retrieve cutoffs filtered by course, round, seat_pool (MH, AI, Diploma), and category.
         Crucial: seat_pool preserves source label so Diploma quota is never conflated with DSY route.
         """
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 query = self.supabase_client.table("cutoffs").select("*")
                 if published_only:
@@ -2022,6 +2083,7 @@ class Database:
                 if res.data is not None:
                     return res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase cutoffs query error: {e}.")
 
         cutoffs = list(self._local_cutoffs_relational)
@@ -2039,7 +2101,7 @@ class Database:
 
     def get_fee_records(self, course_id=None, fee_component=None, category=None, published_only=True):
         """Retrieve course fees by year, fee_component (tuition, total, hostel), and category."""
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 query = self.supabase_client.table("fee_records").select("*")
                 if published_only:
@@ -2054,6 +2116,7 @@ class Database:
                 if res.data is not None:
                     return res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase fee_records query error: {e}.")
 
         fees = list(self._local_fee_records)
@@ -2069,7 +2132,7 @@ class Database:
 
     def get_placement_stats(self, institute_id=None, course_id=None, academic_year=None, published_only=True):
         """Retrieve highest, average, median placement figures and placed student counts."""
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 query = self.supabase_client.table("placement_stats").select("*")
                 if published_only:
@@ -2084,6 +2147,7 @@ class Database:
                 if res.data is not None:
                     return res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase placement_stats query error: {e}.")
 
         stats = list(self._local_placement_stats)
@@ -2099,19 +2163,20 @@ class Database:
 
     def get_amenities(self):
         """Retrieve master catalog of campus amenities."""
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("amenities").select("*").order("name").execute()
                 if res.data is not None:
                     return res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase amenities query error: {e}.")
 
         return list(self._local_amenities)
 
     def get_institute_amenities(self, institute_id, published_only=True):
         """Retrieve amenities and campus facilities mapped to an institute."""
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 query = self.supabase_client.table("institute_amenities").select("*, amenities(*)").eq("institute_id", institute_id)
                 if published_only:
@@ -2120,6 +2185,7 @@ class Database:
                 if res.data is not None:
                     return res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase institute_amenities query error: {e}.")
 
         mappings = [m for m in self._local_institute_amenities if str(m.get("institute_id")) == str(institute_id)]
@@ -2139,6 +2205,57 @@ class Database:
                 "icon": amenity.get("icon") if amenity else ""
             })
         return enriched
+
+    def get_institute_summary_counts(self, published_only=True):
+        """Return batched contact, course, and amenity counts keyed by institute_id."""
+        cache_key = f"inst_summary_counts:{bool(published_only)}"
+        cached = self._cache_get(cache_key, ttl=300.0)
+        if cached is not None:
+            return cached
+
+        counts = {"contacts": {}, "courses": {}, "amenities": {}}
+        if self._supabase_ok():
+            try:
+                table_map = (
+                    ("contacts", "institute_contacts"),
+                    ("courses", "courses"),
+                    ("amenities", "institute_amenities"),
+                )
+                for bucket, table_name in table_map:
+                    page = 0
+                    while True:
+                        q = self.supabase_client.table(table_name).select("institute_id")
+                        if published_only:
+                            q = q.eq("is_published", True)
+                        res = q.range(page * 1000, (page + 1) * 1000 - 1).execute()
+                        rows = res.data or []
+                        for r in rows:
+                            iid = str(r.get("institute_id") or "")
+                            if iid:
+                                counts[bucket][iid] = counts[bucket].get(iid, 0) + 1
+                        if len(rows) < 1000:
+                            break
+                        page += 1
+                self._cache_set(cache_key, counts)
+                return counts
+            except Exception as e:
+                self._trip_supabase_backoff(e)
+                print(f"Supabase summary counts query notice: {e}. Falling back to internal store.")
+                counts = {"contacts": {}, "courses": {}, "amenities": {}}
+
+        for bucket, items in (
+            ("contacts", self._local_institute_contacts),
+            ("courses", self._local_courses),
+            ("amenities", self._local_institute_amenities),
+        ):
+            for item in items:
+                if published_only and item.get("is_published") is not True:
+                    continue
+                iid = str(item.get("institute_id") or "")
+                if iid:
+                    counts[bucket][iid] = counts[bucket].get(iid, 0) + 1
+
+        return counts
 
     def get_institute_details(self, institute_id, published_only=True):
         """
@@ -2160,7 +2277,7 @@ class Database:
             return cached
 
         # Fast path for live Supabase: fetch entire institute graph in a single nested query
-        if self.use_live_supabase and _is_valid_uuid(actual_id):
+        if self._supabase_ok() and _is_valid_uuid(actual_id):
             try:
                 select_expr = (
                     "*, "
@@ -2214,6 +2331,7 @@ class Database:
                     self._cache_set(cache_key, result)
                     return result
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase nested get_institute_details fallback: {e}")
 
         contacts = self.get_institute_contacts(actual_id, published_only=published_only)
@@ -2261,23 +2379,37 @@ class Database:
                 if b not in target_branches:
                     target_branches.append(b)
 
-        # Retrieve courses
+        # Retrieve courses filtered cleanly by publication status, admission route, and branches
         published_courses = {}
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
-                c_query = self.supabase_client.table("courses").select("*")
-                if target_branches:
-                    c_query = c_query.in_("branch", target_branches)
-                res_courses = c_query.limit(2500).execute()
-                if res_courses.data:
-                    published_courses = {str(c.get("id")): c for c in res_courses.data}
+                all_courses = []
+                page = 0
+                while True:
+                    c_query = self.supabase_client.table("courses").select("*").eq("is_published", True)
+                    if admission_route:
+                        c_query = c_query.eq("admission_route", admission_route)
+                    if target_branches:
+                        c_query = c_query.in_("branch", target_branches)
+                    res_courses = c_query.range(page * 1000, (page + 1) * 1000 - 1).execute()
+                    batch = res_courses.data or []
+                    all_courses.extend(batch)
+                    if len(batch) < 1000:
+                        break
+                    page += 1
+                if all_courses:
+                    published_courses = {str(c.get("id")): c for c in all_courses}
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Courses query notice: {e}")
 
         if not published_courses:
-            published_courses = {str(c.get("id")): c for c in self.get_courses(published_only=True)}
-            if target_branches:
-                published_courses = {k: v for k, v in published_courses.items() if v.get("branch") in target_branches}
+            for c in self.get_courses(published_only=True):
+                if admission_route and (c.get("admission_route") or "BTECH_FIRST_YEAR") != admission_route:
+                    continue
+                if target_branches and c.get("branch") not in target_branches:
+                    continue
+                published_courses[str(c.get("id"))] = c
 
         # Pre-index fee records by course_id to prevent N+1 queries
         fee_by_course = {}
@@ -2289,57 +2421,76 @@ class Database:
 
         # Retrieve cutoffs (with smart score-window when score is provided)
         raw_cutoffs = []
-        if self.use_live_supabase:
+        if self._supabase_ok() and published_courses:
             try:
-                target_cat = category or "OPEN"
+                target_cat = (category or "OPEN").strip().upper()
+                cat_variants = ["OBC", "OBC-NCL"] if target_cat in ("OBC", "OBC-NCL") else [target_cat]
                 target_score_type = score_type or "percentile"
+                matched_course_ids = list(published_courses.keys())
+                id_chunks = (
+                    [matched_course_ids[i:i + 200] for i in range(0, len(matched_course_ids), 200)]
+                    if len(matched_course_ids) <= 600
+                    else [None]
+                )
+
+                def _apply_cat_and_courses(q_builder, chunk_ids):
+                    q_builder = q_builder.eq("is_published", True)
+                    if len(cat_variants) > 1:
+                        q_builder = q_builder.in_("category", cat_variants)
+                    else:
+                        q_builder = q_builder.eq("category", cat_variants[0])
+                    if chunk_ids:
+                        q_builder = q_builder.in_("course_id", chunk_ids)
+                    return q_builder
 
                 if score is not None and target_score_type == "percentile":
                     s_val = float(score)
-                    # Query 1: Eligible cutoffs (cutoff <= candidate score) down to score - 25.0
-                    q1 = self.supabase_client.table("cutoffs").select("*")
-                    q1 = q1.eq("cutoff_type", "percentile").eq("category", target_cat)
-                    q1 = q1.lte("cutoff_value", s_val).gte("cutoff_value", max(0.0, s_val - 25.0))
-                    r1 = q1.order("cutoff_value", desc=True).limit(400).execute()
-                    if r1.data:
-                        raw_cutoffs.extend(r1.data)
+                    for chunk_ids in id_chunks:
+                        # Query 1: Eligible cutoffs (cutoff <= candidate score) down to score - 25.0
+                        q1 = _apply_cat_and_courses(self.supabase_client.table("cutoffs").select("*"), chunk_ids)
+                        q1 = q1.eq("cutoff_type", "percentile").lte("cutoff_value", s_val).gte("cutoff_value", max(0.0, s_val - 25.0))
+                        r1 = q1.order("cutoff_value", desc=True).limit(400).execute()
+                        if r1.data:
+                            raw_cutoffs.extend(r1.data)
 
-                    # Query 2: Competitive/reach cutoffs (cutoff > score and <= score + 8.0)
-                    q2 = self.supabase_client.table("cutoffs").select("*")
-                    q2 = q2.eq("cutoff_type", "percentile").eq("category", target_cat)
-                    q2 = q2.gt("cutoff_value", s_val).lte("cutoff_value", min(100.0, s_val + 8.0))
-                    r2 = q2.order("cutoff_value", desc=False).limit(100).execute()
-                    if r2.data:
-                        raw_cutoffs.extend(r2.data)
+                        # Query 2: Competitive/reach cutoffs (cutoff > score and <= score + 8.0)
+                        q2 = _apply_cat_and_courses(self.supabase_client.table("cutoffs").select("*"), chunk_ids)
+                        q2 = q2.eq("cutoff_type", "percentile").gt("cutoff_value", s_val).lte("cutoff_value", min(100.0, s_val + 8.0))
+                        r2 = q2.order("cutoff_value", desc=False).limit(100).execute()
+                        if r2.data:
+                            raw_cutoffs.extend(r2.data)
 
                 elif score is not None and target_score_type == "rank":
                     s_rank = float(score)
-                    # Query 1: Eligible cutoffs (closing rank >= candidate rank)
-                    q1 = self.supabase_client.table("cutoffs").select("*")
-                    q1 = q1.eq("cutoff_type", "rank").eq("category", target_cat)
-                    q1 = q1.gte("cutoff_value", s_rank).lte("cutoff_value", s_rank * 2.5)
-                    r1 = q1.order("cutoff_value", desc=False).limit(400).execute()
-                    if r1.data:
-                        raw_cutoffs.extend(r1.data)
+                    for chunk_ids in id_chunks:
+                        # Query 1: Eligible cutoffs (closing rank >= candidate rank)
+                        q1 = _apply_cat_and_courses(self.supabase_client.table("cutoffs").select("*"), chunk_ids)
+                        q1 = q1.eq("cutoff_type", "rank").gte("cutoff_value", s_rank).lte("cutoff_value", s_rank * 2.5)
+                        r1 = q1.order("cutoff_value", desc=False).limit(400).execute()
+                        if r1.data:
+                            raw_cutoffs.extend(r1.data)
 
-                    # Query 2: Competitive/reach cutoffs (closing rank < candidate rank)
-                    q2 = self.supabase_client.table("cutoffs").select("*")
-                    q2 = q2.eq("cutoff_type", "rank").eq("category", target_cat)
-                    q2 = q2.lt("cutoff_value", s_rank).gte("cutoff_value", max(1.0, s_rank * 0.5))
-                    r2 = q2.order("cutoff_value", desc=True).limit(100).execute()
-                    if r2.data:
-                        raw_cutoffs.extend(r2.data)
+                        # Query 2: Competitive/reach cutoffs (closing rank < candidate rank)
+                        q2 = _apply_cat_and_courses(self.supabase_client.table("cutoffs").select("*"), chunk_ids)
+                        q2 = q2.eq("cutoff_type", "rank").lt("cutoff_value", s_rank).gte("cutoff_value", max(1.0, s_rank * 0.5))
+                        r2 = q2.order("cutoff_value", desc=True).limit(100).execute()
+                        if r2.data:
+                            raw_cutoffs.extend(r2.data)
 
                 else:
-                    q = self.supabase_client.table("cutoffs").select("*")
-                    if score_type:
-                        q = q.eq("cutoff_type", score_type)
-                    if category:
-                        q = q.eq("category", category)
-                    res_c = q.order("cutoff_value", desc=True).limit(1000).execute()
-                    if res_c.data:
-                        raw_cutoffs.extend(res_c.data)
+                    for chunk_ids in id_chunks:
+                        q = self.supabase_client.table("cutoffs").select("*").eq("is_published", True)
+                        if score_type:
+                            q = q.eq("cutoff_type", score_type)
+                        if category:
+                            q = q.in_("category", cat_variants) if len(cat_variants) > 1 else q.eq("category", cat_variants[0])
+                        if chunk_ids:
+                            q = q.in_("course_id", chunk_ids)
+                        res_c = q.order("cutoff_value", desc=True).limit(1000).execute()
+                        if res_c.data:
+                            raw_cutoffs.extend(res_c.data)
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase cutoffs retrieval notice: {e}")
 
         if not raw_cutoffs:
@@ -3130,11 +3281,12 @@ class Database:
                 self._local_fee_records.append(fee_rel_rec)
 
         # Insert into live Supabase if connected
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 self.supabase_client.table("import_batches").insert(batch_record).execute()
                 self.supabase_client.table("college_cutoffs").insert(records_to_insert).execute()
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase batch insert error: {e}. Storing in local internal data store.")
                 self._local_import_batches.append(batch_record)
                 self._local_cutoffs.extend(records_to_insert)
@@ -3168,7 +3320,7 @@ class Database:
     def get_import_batches(self, status=None):
         """Retrieve all data import batches with pending and approved record metrics."""
         batches = []
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 query = self.supabase_client.table("import_batches").select("*")
                 if status:
@@ -3177,6 +3329,7 @@ class Database:
                 if res.data is not None:
                     batches = res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase get_import_batches error: {e}. Falling back to internal store.")
                 batches = list(self._local_import_batches)
         else:
@@ -3220,7 +3373,7 @@ class Database:
         now_iso = datetime.utcnow().isoformat() + "Z"
         approved_count = 0
 
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 self.supabase_client.table("import_batches").update({
                     "status": "approved",
@@ -3239,6 +3392,7 @@ class Database:
 
                 approved_count = len(res.data) if res.data else 0
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase batch approval error: {e}. Updating in local store.")
 
         # Update in local store and publish normalized relational records
@@ -3303,7 +3457,7 @@ class Database:
     def reject_import_batch(self, batch_id, admin_username="admin"):
         """Reject an import batch and mark records as rejected."""
         now_iso = datetime.utcnow().isoformat() + "Z"
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 self.supabase_client.table("import_batches").update({
                     "status": "rejected",
@@ -3316,6 +3470,7 @@ class Database:
                     "updated_at": now_iso
                 }).eq("batch_id", batch_id).execute()
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase batch reject error: {e}. Updating in local store.")
 
         for b in self._local_import_batches:
@@ -3343,7 +3498,7 @@ class Database:
         now_iso = datetime.utcnow().isoformat() + "Z"
         target = None
 
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("college_cutoffs").update({
                     "status": "approved",
@@ -3355,6 +3510,7 @@ class Database:
                 if res.data and len(res.data) > 0:
                     target = res.data[0]
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase record approval error: {e}.")
 
         for c in self._local_cutoffs:
@@ -3463,12 +3619,13 @@ class Database:
         if not clean_email:
             return None
 
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("notification_preferences").select("*").eq("email", clean_email).limit(1).execute()
                 if res.data:
                     return res.data[0]
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase notification_preferences read warning: {e}")
 
         if clean_email in self._local_notification_prefs:
@@ -3500,12 +3657,13 @@ class Database:
             "updated_at": now_iso,
         }
 
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("notification_preferences").upsert(record, on_conflict="email").execute()
                 if res.data:
                     record = res.data[0]
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase notification_preferences upsert warning: {e}")
 
         self._local_notification_prefs[clean_email] = dict(record)
@@ -3516,31 +3674,32 @@ class Database:
         clean_email = (email or "").strip().lower()
         if not clean_email or "@" not in clean_email:
             return None
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("notification_preferences").select("*").eq("email", clean_email).limit(1).execute()
                 if res.data:
                     return res.data[0]
-            except Exception:
-                pass
+            except Exception as e:
+                self._trip_supabase_backoff(e)
         if clean_email in self._local_notification_prefs:
             return dict(self._local_notification_prefs[clean_email])
         return self.upsert_notification_preferences(clean_email, {"full_name": full_name})
 
     def list_notification_subscribers(self):
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("notification_preferences").select("*").order("updated_at", desc=True).execute()
                 if res.data is not None:
                     return res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase subscribers list warning: {e}")
 
         return sorted(self._local_notification_prefs.values(), key=lambda x: x.get("updated_at", ""), reverse=True)
 
     def list_important_dates(self, active_only=True):
         rows = None
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 q = self.supabase_client.table("important_dates").select("*")
                 if active_only:
@@ -3555,6 +3714,7 @@ class Database:
                     except Exception:
                         pass
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase important_dates list warning: {e}")
 
         if rows is None:
@@ -3587,12 +3747,13 @@ class Database:
             "is_active": True,
             "created_at": now_iso,
         }
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("important_dates").insert(record).execute()
                 if res.data:
                     record = res.data[0]
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase important_dates insert warning: {e}")
 
         self._local_important_dates.append(dict(record))
@@ -3600,12 +3761,13 @@ class Database:
 
     def delete_important_date(self, date_id):
         deleted = False
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("important_dates").delete().eq("id", date_id).execute()
                 if res.data:
                     deleted = True
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase important_dates delete warning: {e}")
 
         before = len(self._local_important_dates)
@@ -3616,7 +3778,7 @@ class Database:
 
     def list_latest_updates(self, limit=20):
         rows = None
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("latest_updates").select("*").order("created_at", desc=True).limit(limit).execute()
                 if res.data is not None and len(res.data) > 0:
@@ -3627,6 +3789,7 @@ class Database:
                     except Exception:
                         pass
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase latest_updates list warning: {e}")
 
         if rows is None:
@@ -3645,12 +3808,13 @@ class Database:
             "recipients_count": 0,
             "created_at": now_iso,
         }
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 res = self.supabase_client.table("latest_updates").insert(record).execute()
                 if res.data:
                     record = res.data[0]
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase latest_updates insert warning: {e}")
 
         self._local_latest_updates.insert(0, dict(record))
@@ -3658,13 +3822,14 @@ class Database:
 
     def mark_update_emailed(self, update_id, recipients_count):
         now_iso = datetime.utcnow().isoformat() + "Z"
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 self.supabase_client.table("latest_updates").update({
                     "emailed_at": now_iso,
                     "recipients_count": recipients_count,
                 }).eq("id", update_id).execute()
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase latest_updates update warning: {e}")
 
         for u in self._local_latest_updates:
@@ -3684,10 +3849,11 @@ class Database:
             "detail": (detail or "")[:500],
             "created_at": now_iso,
         }
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 self.supabase_client.table("email_dispatch_logs").insert(record).execute()
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase email_dispatch_logs insert warning: {e}")
 
         self._local_email_logs.insert(0, dict(record))
@@ -3696,7 +3862,7 @@ class Database:
     def has_dispatch_log(self, recipient_email, notification_type, reference_id, require_sent=False):
         clean_email = (recipient_email or "").strip().lower()
         allowed_statuses = ("sent",) if require_sent else ("sent", "queued_preview")
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 q = (
                     self.supabase_client.table("email_dispatch_logs")
@@ -3713,6 +3879,7 @@ class Database:
                 if res.data:
                     return True
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase email_dispatch_logs check warning: {e}")
 
         return any(
@@ -3725,7 +3892,7 @@ class Database:
 
     def list_email_dispatch_logs(self, recipient_email=None, limit=50):
         clean_email = (recipient_email or "").strip().lower() if recipient_email else None
-        if self.use_live_supabase:
+        if self._supabase_ok():
             try:
                 q = self.supabase_client.table("email_dispatch_logs").select("*")
                 if clean_email:
@@ -3734,6 +3901,7 @@ class Database:
                 if res.data is not None:
                     return res.data
             except Exception as e:
+                self._trip_supabase_backoff(e)
                 print(f"Supabase email_dispatch_logs list warning: {e}")
 
         logs = self._local_email_logs
