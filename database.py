@@ -549,21 +549,34 @@ class Database:
             return create_client(Config.SUPABASE_URL, Config.SUPABASE_KEY)
 
     def _recreate_supabase_client(self):
-        """Rebuild the underlying Supabase httpx session after a transient socket/EBUSY error."""
+        """Rebuild the underlying Supabase client after a transient error without closing active pools mid-request."""
         if not (HAS_SUPABASE_LIB and Config.SUPABASE_URL and Config.SUPABASE_KEY):
             return None
         try:
-            old = self.supabase_client
             self.supabase_client = self._build_supabase_client()
-            try:
-                sess = getattr(getattr(old, "postgrest", None), "session", None)
-                if sess is not None and hasattr(sess, "close"):
-                    sess.close()
-            except Exception:
-                pass
             return self.supabase_client
         except Exception:
             return None
+
+    @staticmethod
+    def _rest_call(method, table, params=None, json_body=None):
+        """Stateless PostgREST fallback via requests (avoids httpx EBUSY/closed pool issues on serverless)."""
+        import requests
+        base = Config.SUPABASE_URL.rstrip("/")
+        key = Config.SUPABASE_KEY
+        url = f"{base}/rest/v1/{table}"
+        headers = {
+            "apikey": key,
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "Prefer": "return=representation",
+            "Connection": "close",
+        }
+        resp = requests.request(method, url, params=params, json=json_body, headers=headers, timeout=10)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"PostgREST {resp.status_code}: {resp.text[:300]}")
+        data = resp.json() if resp.text.strip() else []
+        return type("_RestResp", (), {"data": data})()
 
     @staticmethod
     def _is_transient_socket_error(exc):
@@ -612,13 +625,20 @@ class Database:
             cur = getattr(cur, "__cause__", None) or getattr(cur, "__context__", None)
         return False
 
-    def _run_sb(self, fn):
-        """Execute a Supabase callable and retry once cleanly with a fresh client if EBUSY hits."""
+    def _run_sb(self, fn, rest_fn=None):
+        """Execute a Supabase callable and switch to stateless requests REST if httpx hits EBUSY or closed state."""
+        if getattr(self, "_prefer_rest_fallback", False) and rest_fn is not None and Config.SUPABASE_URL and Config.SUPABASE_KEY:
+            return rest_fn()
         try:
             return fn(self.supabase_client)
         except Exception as e:
-            if self._is_transient_socket_error(e) and self._recreate_supabase_client():
-                return fn(self.supabase_client)
+            msg_l = str(e).lower()
+            if self._is_transient_socket_error(e) or "client has been closed" in msg_l or "closed" in msg_l:
+                if rest_fn is not None and Config.SUPABASE_URL and Config.SUPABASE_KEY:
+                    self._prefer_rest_fallback = True
+                    return rest_fn()
+                if self._recreate_supabase_client():
+                    return fn(self.supabase_client)
             raise
 
     def _supabase_ok(self):
@@ -655,7 +675,8 @@ class Database:
                 all_faqs = None if bypass_cache else self._cache_get("faqs:all", ttl=15.0)
                 if all_faqs is None:
                     response = self._run_sb(
-                        lambda c: c.table("faqs").select("*").order("created_at", desc=True).execute()
+                        lambda c: c.table("faqs").select("*").order("created_at", desc=True).execute(),
+                        rest_fn=lambda: self._rest_call("GET", "faqs", params={"select": "*", "order": "created_at.desc"}),
                     )
                     all_faqs = response.data or []
                     self._cache_set("faqs:all", all_faqs)
@@ -724,7 +745,10 @@ class Database:
                 if hit:
                     return hit
             try:
-                res = self._run_sb(lambda c: c.table("faqs").select("*").eq("id", str(faq_id)).execute())
+                res = self._run_sb(
+                    lambda c: c.table("faqs").select("*").eq("id", str(faq_id)).execute(),
+                    rest_fn=lambda: self._rest_call("GET", "faqs", params={"select": "*", "id": f"eq.{faq_id}"}),
+                )
                 if res.data:
                     return res.data[0]
             except Exception as e:
@@ -801,7 +825,10 @@ class Database:
 
         if self._supabase_ok():
             try:
-                res = self._run_sb(lambda c: c.table("faqs").insert(new_item).execute())
+                res = self._run_sb(
+                    lambda c: c.table("faqs").insert(new_item).execute(),
+                    rest_fn=lambda: self._rest_call("POST", "faqs", json_body=new_item),
+                )
                 if res.data:
                     self.invalidate_cache("faqs:")
                     self.log_audit(generated_id, "create", new_item, admin_id, admin_username)
@@ -812,7 +839,10 @@ class Database:
                 if "is_active" in err_str or "created_by" in err_str:
                     fallback_item = {k: v for k, v in new_item.items() if k not in ("is_active", "created_by", "updated_by")}
                     try:
-                        res = self._run_sb(lambda c: c.table("faqs").insert(fallback_item).execute())
+                        res = self._run_sb(
+                            lambda c: c.table("faqs").insert(fallback_item).execute(),
+                            rest_fn=lambda: self._rest_call("POST", "faqs", json_body=fallback_item),
+                        )
                         if res.data:
                             self.invalidate_cache("faqs:")
                             self.log_audit(generated_id, "create", fallback_item, admin_id, admin_username)
@@ -863,7 +893,10 @@ class Database:
 
         if self._supabase_ok() and _is_valid_uuid(faq_id):
             try:
-                res = self._run_sb(lambda c: c.table("faqs").update(fields_to_update).eq("id", str(faq_id)).execute())
+                res = self._run_sb(
+                    lambda c: c.table("faqs").update(fields_to_update).eq("id", str(faq_id)).execute(),
+                    rest_fn=lambda: self._rest_call("PATCH", "faqs", params={"id": f"eq.{faq_id}"}, json_body=fields_to_update),
+                )
                 self.invalidate_cache("faqs:")
                 if res.data:
                     self.log_audit(faq_id, action, fields_to_update, admin_id, admin_username)
@@ -874,7 +907,10 @@ class Database:
                 if "is_active" in err_str or "updated_by" in err_str:
                     fallback_update = {k: v for k, v in fields_to_update.items() if k not in ("is_active", "updated_by")}
                     try:
-                        res = self._run_sb(lambda c: c.table("faqs").update(fallback_update).eq("id", str(faq_id)).execute())
+                        res = self._run_sb(
+                            lambda c: c.table("faqs").update(fallback_update).eq("id", str(faq_id)).execute(),
+                            rest_fn=lambda: self._rest_call("PATCH", "faqs", params={"id": f"eq.{faq_id}"}, json_body=fallback_update),
+                        )
                         self.invalidate_cache("faqs:")
                         if res.data:
                             self.log_audit(faq_id, action, fallback_update, admin_id, admin_username)
@@ -904,7 +940,10 @@ class Database:
 
         if self._supabase_ok() and _is_valid_uuid(faq_id):
             try:
-                self._run_sb(lambda c: c.table("faqs").delete().eq("id", str(faq_id)).execute())
+                self._run_sb(
+                    lambda c: c.table("faqs").delete().eq("id", str(faq_id)).execute(),
+                    rest_fn=lambda: self._rest_call("DELETE", "faqs", params={"id": f"eq.{faq_id}"}),
+                )
                 self.invalidate_cache("faqs:")
                 return True
             except Exception as e:
@@ -1936,7 +1975,10 @@ class Database:
             institutes = self._cache_get(cache_key, ttl=300.0)
             if institutes is None and self._supabase_ok():
                 try:
-                    res = self._run_sb(lambda c: (c.table("institutes").select("*").eq("is_published", True) if published_only else c.table("institutes").select("*")).order("institute_name").execute())
+                    res = self._run_sb(
+                        lambda c: (c.table("institutes").select("*").eq("is_published", True) if published_only else c.table("institutes").select("*")).order("institute_name").execute(),
+                        rest_fn=lambda: self._rest_call("GET", "institutes", params={"select": "*", "order": "institute_name.asc", **({"is_published": "eq.true"} if published_only else {})}),
+                    )
                     if res.data is not None:
                         institutes = res.data
                         self._cache_set(cache_key, institutes)
@@ -3769,7 +3811,10 @@ class Database:
         rows = None
         if self._supabase_ok():
             try:
-                res = self._run_sb(lambda c: (c.table("important_dates").select("*").eq("is_active", True) if active_only else c.table("important_dates").select("*")).order("due_date", desc=False).execute())
+                res = self._run_sb(
+                    lambda c: (c.table("important_dates").select("*").eq("is_active", True) if active_only else c.table("important_dates").select("*")).order("due_date", desc=False).execute(),
+                    rest_fn=lambda: self._rest_call("GET", "important_dates", params={"select": "*", "order": "due_date.asc", **({"is_active": "eq.true"} if active_only else {})}),
+                )
                 if res.data is not None and len(res.data) > 0:
                     rows = res.data
                 elif res.data is not None and len(res.data) == 0:
@@ -3845,7 +3890,10 @@ class Database:
         rows = None
         if self._supabase_ok():
             try:
-                res = self._run_sb(lambda c: c.table("latest_updates").select("*").order("created_at", desc=True).limit(limit).execute())
+                res = self._run_sb(
+                    lambda c: c.table("latest_updates").select("*").order("created_at", desc=True).limit(limit).execute(),
+                    rest_fn=lambda: self._rest_call("GET", "latest_updates", params={"select": "*", "order": "created_at.desc", "limit": str(limit)}),
+                )
                 if res.data is not None and len(res.data) > 0:
                     rows = res.data
                 elif res.data is not None and len(res.data) == 0:

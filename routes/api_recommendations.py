@@ -26,6 +26,61 @@ def _safe_float(val, default=None):
     except (TypeError, ValueError):
         return default
 
+
+def _compute_probability_metrics(score, closing, score_mode="percentile"):
+    """Compute (match_percentage, admission_probability, probability_tier) uniformly for FE and DSY."""
+    if closing is None:
+        return None, None, None
+    s = float(score)
+    c = float(closing)
+    if score_mode == 'rank':
+        is_match = s <= c
+        diff = c - s
+        if is_match:
+            ratio = diff / c if c > 0 else 1.0
+            prob_pct = round(min(99.0, 75.0 + 24.0 * min(1.0, ratio / 0.30)), 1)
+            match_pct = round(min(100.0, 75.0 + 25.0 * min(1.0, ratio / 0.50)), 1)
+        else:
+            def_ratio = abs(diff) / c if c > 0 else 1.0
+            if def_ratio <= 0.15:
+                prob_pct = round(75.0 - 45.0 * (def_ratio / 0.15), 1)
+            elif def_ratio <= 0.40:
+                prob_pct = round(30.0 - 20.0 * ((def_ratio - 0.15) / 0.25), 1)
+            else:
+                prob_pct = round(max(5.0, 10.0 - (def_ratio - 0.40) * 10.0), 1)
+            match_pct = round(max(0.0, 70.0 - 70.0 * min(1.0, def_ratio / 0.50)), 1)
+    else:
+        is_match = s >= c
+        if is_match:
+            match_pct = round((c / s) * 100.0, 1) if s > 0 else 100.0
+        else:
+            match_pct = round((s / c) * 100.0, 1) if c > 0 else 0.0
+        diff = s - c
+        if diff >= 0:
+            prob_pct = round(75.0 + 24.0 * min(1.0, diff / 3.0), 1)
+        elif diff >= -2.0:
+            prob_pct = round(75.0 - 45.0 * (abs(diff) / 2.0), 1)
+        elif diff >= -5.0:
+            prob_pct = round(30.0 - 20.0 * ((abs(diff) - 2.0) / 3.0), 1)
+        else:
+            prob_pct = round(max(5.0, 10.0 - (abs(diff) - 5.0)), 1)
+
+    match_pct = min(100.0, max(0.0, match_pct))
+    prob_pct = min(99.0, max(5.0, prob_pct))
+
+    if prob_pct >= 85.0:
+        prob_tier = "Very High (Safe)"
+    elif prob_pct >= 70.0:
+        prob_tier = "High (Target)"
+    elif prob_pct >= 50.0:
+        prob_tier = "Moderate (CAP 2–4 Possibility)"
+    elif prob_pct >= 25.0:
+        prob_tier = "Low (Reach)"
+    else:
+        prob_tier = "Very Low (Ambitious)"
+
+    return match_pct, prob_pct, prob_tier
+
 # Load institute-to-university mapping for accurate university resolution
 UNIV_MAP_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'assets', 'data', 'institute_university_map.json')
 INSTITUTE_UNIV_MAP = {}
@@ -783,6 +838,13 @@ def compute_dsy_recommendations(data):
             cutoff_val_display = f"{closing_marks:.2f}%"
             cutoff_type_display = "Diploma Aggregate Marks"
 
+        closing_for_prob = closing_rank if norm_metric_type == "rank" else closing_marks
+        match_pct, prob_pct, prob_tier = _compute_probability_metrics(
+            score,
+            closing_for_prob,
+            score_mode="rank" if norm_metric_type == "rank" else "percentile",
+        )
+
         matched_results.append({
             "record": rec,
             "college": rec.get("college_name"),
@@ -802,6 +864,9 @@ def compute_dsy_recommendations(data):
             "source": rec.get("source") or "Government of Maharashtra State CET Cell - Direct Second Year Engineering (DSE) Centralized Admission Process",
             "match_label": match_label,
             "match_type": match_type,
+            "match_percentage": match_pct,
+            "admission_probability": prob_pct,
+            "probability_tier": prob_tier,
             "explanation": explanation,
             "disclaimer": "Past cutoffs are guidance and do not guarantee admission."
         })
@@ -809,6 +874,7 @@ def compute_dsy_recommendations(data):
     def dsy_sort_key(item):
         m_type = item.get("match_type")
         type_order = 0 if m_type == "within_cutoff_range" else (1 if m_type == "more_competitive" else 2)
+        prob_val = item.get("admission_probability") or 0.0
         # Sort by merit rank (lower rank number is better: 248, 312, 845...)
         c_rank = item.get("closing_rank") or item.get("cutoff_value_raw")
         try:
@@ -817,6 +883,8 @@ def compute_dsy_recommendations(data):
             r_val = 999999.0
         b_code = item.get("branch_code")
         p_idx = preferred_branches.index(b_code) if b_code in preferred_branches else 99
+        if sort_by == 'probability':
+            return (type_order, -prob_val, r_val, p_idx)
         if sort_by == 'rank_desc':
             return (type_order, -r_val, p_idx)
         return (type_order, r_val, p_idx)
@@ -1087,58 +1155,12 @@ def get_college_recommendations():
                 m_type = "more_competitive"
                 explanation = f"More Competitive: In {rec['year']} {rec['round']}, allotments closed at rank #{int(closing)}. Your rank #{int(score)} is higher than historical closing cutoff."
 
-        # Calculate match percentage and admission probability
-        match_pct = None
-        prob_pct = None
-        prob_tier = None
-
-        if closing is not None:
-            if score_type == 'percentile':
-                if is_match:
-                    match_pct = round((closing / score) * 100.0, 1) if score > 0 else 100.0
-                else:
-                    match_pct = round((score / closing) * 100.0, 1) if closing > 0 else 0.0
-
-                diff = score - closing
-                if diff >= 0:
-                    prob_pct = round(75.0 + 24.0 * min(1.0, diff / 3.0), 1)
-                elif diff >= -2.0:
-                    prob_pct = round(75.0 - 45.0 * (abs(diff) / 2.0), 1)
-                elif diff >= -5.0:
-                    prob_pct = round(30.0 - 20.0 * ((abs(diff) - 2.0) / 3.0), 1)
-                else:
-                    prob_pct = round(max(5.0, 10.0 - (abs(diff) - 5.0)), 1)
-
-            else:
-                # Rank scoring
-                diff = closing - score
-                if is_match:
-                    ratio = diff / closing if closing > 0 else 1.0
-                    prob_pct = round(min(99.0, 75.0 + 24.0 * min(1.0, ratio / 0.30)), 1)
-                    match_pct = round(min(100.0, 75.0 + 25.0 * min(1.0, ratio / 0.50)), 1)
-                else:
-                    def_ratio = abs(diff) / closing if closing > 0 else 1.0
-                    if def_ratio <= 0.15:
-                        prob_pct = round(75.0 - 45.0 * (def_ratio / 0.15), 1)
-                    elif def_ratio <= 0.40:
-                        prob_pct = round(30.0 - 20.0 * ((def_ratio - 0.15) / 0.25), 1)
-                    else:
-                        prob_pct = round(max(5.0, 10.0 - (def_ratio - 0.40) * 10.0), 1)
-                    match_pct = round(max(0.0, 70.0 - 70.0 * min(1.0, def_ratio / 0.50)), 1)
-
-            match_pct = min(100.0, max(0.0, match_pct))
-            prob_pct = min(99.0, max(5.0, prob_pct))
-
-            if prob_pct >= 85.0:
-                prob_tier = "Very High (Safe)"
-            elif prob_pct >= 70.0:
-                prob_tier = "High (Target)"
-            elif prob_pct >= 50.0:
-                prob_tier = "Moderate (CAP 2–4 Possibility)"
-            elif prob_pct >= 25.0:
-                prob_tier = "Low (Reach)"
-            else:
-                prob_tier = "Very Low (Ambitious)"
+        # Calculate match percentage and admission probability using shared helper
+        match_pct, prob_pct, prob_tier = _compute_probability_metrics(
+            score,
+            closing,
+            score_mode='percentile' if score_type == 'percentile' else 'rank',
+        )
 
         matched_results.append({
             "record": rec,

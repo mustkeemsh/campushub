@@ -1984,6 +1984,9 @@
                   badgeClass: isWithin ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30' : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
                   badgeIcon: isWithin ? 'check_circle' : 'trending_up',
                   priorityRank: pIdx >= 0 ? pIdx + 1 : 99,
+                  matchPercentage: typeof item.match_percentage === 'number' ? item.match_percentage : null,
+                  admissionProbability: typeof item.admission_probability === 'number' ? item.admission_probability : null,
+                  probabilityTier: item.probability_tier || null,
                   explanation: item.explanation,
                   cutoffValueDisplay: item.cutoff_value,
                   cutoffTypeDisplay: item.cutoff_type,
@@ -2205,6 +2208,29 @@
           const isRank = currentProfile.metricType === 'rank';
           const isWithin = isRank ? (studentRank <= cutRank) : (studentMarks >= cutVal);
           const pIdx = currentProfile.preferredBranches ? currentProfile.preferredBranches.indexOf(r.branch_code) : -1;
+          const cutoffValNum = isRank ? cutRank : cutVal;
+          const userValNum = isRank ? studentRank : studentMarks;
+          let sampleProb = 50.0;
+          let sampleMatch = 70.0;
+          if (cutoffValNum > 0) {
+            if (isRank) {
+              const diff = cutoffValNum - userValNum;
+              if (diff >= 0) {
+                const ratio = diff / cutoffValNum;
+                sampleProb = Math.min(99, +(75 + 24 * Math.min(1, ratio / 0.30)).toFixed(1));
+                sampleMatch = Math.min(100, +(75 + 25 * Math.min(1, ratio / 0.50)).toFixed(1));
+              } else {
+                const defR = Math.abs(diff) / cutoffValNum;
+                sampleProb = defR <= 0.15 ? +(75 - 45 * (defR / 0.15)).toFixed(1) : (defR <= 0.40 ? +(30 - 20 * ((defR - 0.15) / 0.25)).toFixed(1) : +Math.max(5, 10 - (defR - 0.40) * 10).toFixed(1));
+                sampleMatch = +Math.max(0, 70 - 70 * Math.min(1, defR / 0.50)).toFixed(1);
+              }
+            } else {
+              const diff = userValNum - cutoffValNum;
+              sampleMatch = +(isWithin ? Math.min(100, (cutoffValNum / userValNum) * 100) : Math.max(0, (userValNum / cutoffValNum) * 100)).toFixed(1);
+              sampleProb = diff >= 0 ? +(75 + 24 * Math.min(1, diff / 3.0)).toFixed(1) : (diff >= -2 ? +(75 - 45 * (Math.abs(diff) / 2.0)).toFixed(1) : (diff >= -5 ? +(30 - 20 * ((Math.abs(diff) - 2.0) / 3.0)).toFixed(1) : +Math.max(5, 10 - (Math.abs(diff) - 5.0)).toFixed(1)));
+            }
+          }
+          const sampleTier = sampleProb >= 85 ? 'Very High (Safe)' : (sampleProb >= 70 ? 'High (Target)' : (sampleProb >= 50 ? 'Moderate (CAP 2–4 Possibility)' : (sampleProb >= 25 ? 'Low (Reach)' : 'Very Low (Ambitious)')));
 
           return {
             record: {
@@ -2240,6 +2266,9 @@
             badgeClass: isWithin ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30' : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
             badgeIcon: isWithin ? 'check_circle' : 'trending_up',
             priorityRank: pIdx >= 0 ? pIdx + 1 : 99,
+            matchPercentage: sampleMatch,
+            admissionProbability: sampleProb,
+            probabilityTier: sampleTier,
             explanation: isWithin
               ? `Within Cutoff Range: Your Diploma State Merit Rank #${studentRank} qualifies within closing rank #${cutRank} for ${r.branch_name} at ${r.college_name}.`
               : `More Competitive: Allotments for ${r.branch_name} at ${r.college_name} closed at rank #${cutRank}.`,
@@ -2378,32 +2407,38 @@
 
         let badgeIcon = isHistorical ? 'check_circle' : (isCompetitive ? 'trending_up' : 'info');
 
-        const hasProb = !isDsy && typeof item.admissionProbability === 'number';
+        const hasProb = typeof item.admissionProbability === 'number';
         let probBadgeClass = 'bg-surface-container text-on-surface-variant border-surface-container-high';
         let probBarColor = 'bg-primary';
         let probTextColor = 'text-primary';
+        let probBoxClass = 'bg-surface-container-low border-surface-container-high';
 
         if (hasProb) {
           if (item.admissionProbability >= 85) {
-            probBadgeClass = 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30';
+            probBadgeClass = 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35';
             probBarColor = 'bg-emerald-500';
             probTextColor = 'text-emerald-700 dark:text-emerald-300';
+            probBoxClass = 'bg-emerald-500/10 dark:bg-emerald-950/35 border-emerald-500/35';
           } else if (item.admissionProbability >= 70) {
-            probBadgeClass = 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30';
+            probBadgeClass = 'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/35';
             probBarColor = 'bg-teal-500';
             probTextColor = 'text-teal-700 dark:text-teal-300';
+            probBoxClass = 'bg-teal-500/10 dark:bg-teal-950/35 border-teal-500/35';
           } else if (item.admissionProbability >= 50) {
-            probBadgeClass = 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30';
+            probBadgeClass = 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35';
             probBarColor = 'bg-amber-500';
             probTextColor = 'text-amber-700 dark:text-amber-300';
+            probBoxClass = 'bg-amber-500/10 dark:bg-amber-950/35 border-amber-500/35';
           } else if (item.admissionProbability >= 25) {
-            probBadgeClass = 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30';
+            probBadgeClass = 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/35';
             probBarColor = 'bg-orange-500';
             probTextColor = 'text-orange-700 dark:text-orange-300';
+            probBoxClass = 'bg-orange-500/10 dark:bg-orange-950/35 border-orange-500/35';
           } else {
-            probBadgeClass = 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30';
+            probBadgeClass = 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35';
             probBarColor = 'bg-rose-500';
             probTextColor = 'text-rose-700 dark:text-rose-300';
+            probBoxClass = 'bg-rose-500/10 dark:bg-rose-950/35 border-rose-500/35';
           }
         }
 
@@ -2454,17 +2489,28 @@
                 </div>
               </div>
 
-              <!-- Quick Metrics Box -->
-              <div class="flex flex-row lg:flex-col items-end justify-between lg:justify-start gap-1.5 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-surface-container-high">
-                <div class="text-left lg:text-right">
-                  <span class="text-[10px] uppercase font-bold text-on-surface-variant block tracking-wider">Annual Tuition</span>
-                  <span class="text-sm sm:text-base font-extrabold text-primary">₹${(r.annualFeesINR || 0).toLocaleString('en-IN')}</span>
-                </div>
-                <div class="text-left lg:text-right">
-                  <span class="text-[10px] uppercase font-bold text-on-surface-variant block tracking-wider">Hostel Status</span>
-                  <span class="text-xs font-bold ${r.hostelAvailable ? 'text-emerald-600 dark:text-emerald-400' : 'text-on-surface-variant'}">
-                    ${r.hostelAvailable ? '✓ On-Campus Hostel' : 'No On-Campus Hostel'}
-                  </span>
+              <!-- Quick Metrics Box + High-Visibility Probability Spotlight -->
+              <div class="flex flex-row flex-wrap lg:flex-nowrap items-center lg:items-start justify-between lg:justify-end gap-3 sm:gap-4 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-surface-container-high">
+                ${hasProb ? `
+                  <div class="px-3.5 py-2 rounded-2xl border-2 ${probBoxClass} text-left sm:text-center min-w-[140px] shadow-xs">
+                    <span class="text-[10px] uppercase font-black tracking-wider text-on-surface-variant block">Admission Chance</span>
+                    <div class="text-xl sm:text-2xl font-black leading-tight ${probTextColor}">
+                      ${item.admissionProbability.toFixed(1)}%
+                    </div>
+                    <span class="inline-block text-[10px] font-extrabold ${probTextColor}">${item.probabilityTier || ''}</span>
+                  </div>
+                ` : ''}
+                <div class="flex flex-row lg:flex-col items-end justify-between lg:justify-start gap-2 lg:gap-1.5">
+                  <div class="text-left lg:text-right">
+                    <span class="text-[10px] uppercase font-bold text-on-surface-variant block tracking-wider">Annual Tuition</span>
+                    <span class="text-sm sm:text-base font-extrabold text-primary">₹${(r.annualFeesINR || 0).toLocaleString('en-IN')}</span>
+                  </div>
+                  <div class="text-left lg:text-right">
+                    <span class="text-[10px] uppercase font-bold text-on-surface-variant block tracking-wider">Hostel Status</span>
+                    <span class="text-xs font-bold ${r.hostelAvailable ? 'text-emerald-600 dark:text-emerald-400' : 'text-on-surface-variant'}">
+                      ${r.hostelAvailable ? '✓ On-Campus Hostel' : 'No On-Campus Hostel'}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -2496,21 +2542,21 @@
               </div>
             </div>
 
-            <!-- Admission Probability Meter (FE Mode Only) -->
+            <!-- High-Visibility Admission Probability Meter (Shown for BOTH FE and DSY) -->
             ${hasProb ? `
-              <div class="mb-2.5 sm:mb-3 p-3 rounded-2xl bg-surface-container-low/90 dark:bg-[#0c1424] border border-surface-container-high/90 dark:border-slate-800 space-y-2 shadow-2xs">
+              <div class="mb-2.5 sm:mb-3 p-3.5 rounded-2xl border-2 ${probBoxClass} space-y-2 shadow-xs">
                 <div class="flex items-center justify-between text-xs flex-wrap gap-2">
-                  <span class="flex items-center gap-1.5 font-bold text-on-surface">
-                    <span class="material-symbols-outlined text-base ${probTextColor}">analytics</span>
-                    <span>College Allotment Probability:</span>
-                    <span class="font-extrabold text-sm ${probTextColor}">${item.admissionProbability.toFixed(1)}%</span>
+                  <span class="flex items-center gap-2 font-bold text-on-surface">
+                    <span class="material-symbols-outlined text-lg ${probTextColor}">analytics</span>
+                    <span class="text-xs sm:text-sm font-extrabold text-primary">${isDsy ? 'DSY Allotment Probability:' : 'College Allotment Probability:'}</span>
+                    <span class="font-black text-base sm:text-lg ${probTextColor}">${item.admissionProbability.toFixed(1)}%</span>
                   </span>
-                  <span class="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase border ${probBadgeClass}">
+                  <span class="px-3 py-0.5 rounded-full text-[11px] font-black uppercase border ${probBadgeClass}">
                     ${item.probabilityTier || ''}
                   </span>
                 </div>
-                <div class="w-full h-2.5 rounded-full bg-surface-container-high dark:bg-slate-800 border border-surface-container-high/80 dark:border-slate-700/60 overflow-hidden">
-                  <div class="h-full rounded-full transition-all duration-500 ${probBarColor}" style="width: ${Math.max(item.admissionProbability, 2)}%"></div>
+                <div class="w-full h-3 rounded-full bg-surface-container-high dark:bg-slate-800 border border-surface-container-high/80 dark:border-slate-700/60 overflow-hidden">
+                  <div class="h-full rounded-full transition-all duration-500 ${probBarColor}" style="width: ${Math.max(item.admissionProbability, 4)}%"></div>
                 </div>
               </div>
             ` : ''}
