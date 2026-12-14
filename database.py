@@ -2,6 +2,8 @@ import os
 import io
 import csv
 import re
+import math
+import errno
 import uuid
 import time
 import threading
@@ -229,7 +231,7 @@ class Database:
 
         if HAS_SUPABASE_LIB and Config.SUPABASE_URL and Config.SUPABASE_KEY:
             try:
-                self.supabase_client: Client = create_client(Config.SUPABASE_URL, Config.SUPABASE_KEY)
+                self.supabase_client = self._build_supabase_client()
                 self.use_live_supabase = True
                 print("Connected to Supabase PostgreSQL.")
             except Exception as e:
@@ -533,8 +535,56 @@ class Database:
                     self._read_cache.pop(k, None)
 
     @staticmethod
+    def _build_supabase_client():
+        """Create a Supabase client with zero-keepalive pooling to prevent EBUSY on serverless freeze/thaw."""
+        try:
+            import httpx
+            from supabase.lib.client_options import SyncClientOptions
+            hc = httpx.Client(
+                limits=httpx.Limits(max_keepalive_connections=0, max_connections=20),
+                timeout=httpx.Timeout(12.0, connect=6.0),
+            )
+            return create_client(Config.SUPABASE_URL, Config.SUPABASE_KEY, options=SyncClientOptions(httpx_client=hc))
+        except Exception:
+            return create_client(Config.SUPABASE_URL, Config.SUPABASE_KEY)
+
+    def _recreate_supabase_client(self):
+        """Rebuild the underlying Supabase httpx session after a transient socket/EBUSY error."""
+        if not (HAS_SUPABASE_LIB and Config.SUPABASE_URL and Config.SUPABASE_KEY):
+            return None
+        try:
+            old = self.supabase_client
+            self.supabase_client = self._build_supabase_client()
+            try:
+                sess = getattr(getattr(old, "postgrest", None), "session", None)
+                if sess is not None and hasattr(sess, "close"):
+                    sess.close()
+            except Exception:
+                pass
+            return self.supabase_client
+        except Exception:
+            return None
+
+    @staticmethod
+    def _is_transient_socket_error(exc):
+        """Return True for transient local socket/pool contention (e.g. Errno 16 EBUSY on serverless)."""
+        cur = exc
+        seen = set()
+        while cur is not None and id(cur) not in seen:
+            seen.add(id(cur))
+            if isinstance(cur, OSError) and getattr(cur, "errno", None) in (errno.EBUSY, errno.EAGAIN):
+                return True
+            msg = str(cur).lower()
+            if "device or resource busy" in msg or "resource temporarily unavailable" in msg or "serverdisconnectederror" in msg:
+                return True
+            cur = getattr(cur, "__cause__", None) or getattr(cur, "__context__", None)
+        return False
+
+    @staticmethod
     def _is_network_error(exc):
-        """Return True when an exception indicates DNS, socket, or network connectivity failure."""
+        """Return True when an exception indicates DNS or unreachable network failure (excludes transient EBUSY)."""
+        if Database._is_transient_socket_error(exc):
+            return False
         cur = exc
         seen = set()
         while cur is not None and id(cur) not in seen:
@@ -562,6 +612,15 @@ class Database:
             cur = getattr(cur, "__cause__", None) or getattr(cur, "__context__", None)
         return False
 
+    def _run_sb(self, fn):
+        """Execute a Supabase callable and retry once cleanly with a fresh client if EBUSY hits."""
+        try:
+            return fn(self.supabase_client)
+        except Exception as e:
+            if self._is_transient_socket_error(e) and self._recreate_supabase_client():
+                return fn(self.supabase_client)
+            raise
+
     def _supabase_ok(self):
         """Return True when live Supabase is enabled and not inside a network-failure backoff window."""
         if not self.use_live_supabase or not self.supabase_client:
@@ -582,7 +641,7 @@ class Database:
     # ------------------------------------------------------------------------
     # Public & Admin FAQ Query Operations
     # ------------------------------------------------------------------------
-    def get_faqs(self, status=None, category=None, search=None, is_active=None):
+    def get_faqs(self, status=None, category=None, search=None, is_active=None, bypass_cache=False):
         """
         Retrieve FAQs filtered by status, category, search keywords, and active flag.
         Enforces: only published and active FAQs are visible to public visitors or chatbot.
@@ -593,9 +652,11 @@ class Database:
 
         if self._supabase_ok():
             try:
-                all_faqs = self._cache_get("faqs:all", ttl=120.0)
+                all_faqs = None if bypass_cache else self._cache_get("faqs:all", ttl=15.0)
                 if all_faqs is None:
-                    response = self.supabase_client.table("faqs").select("*").order("created_at", desc=True).execute()
+                    response = self._run_sb(
+                        lambda c: c.table("faqs").select("*").order("created_at", desc=True).execute()
+                    )
                     all_faqs = response.data or []
                     self._cache_set("faqs:all", all_faqs)
 
@@ -654,16 +715,16 @@ class Database:
         results.sort(key=lambda x: x.get("created_at", ""), reverse=True)
         return results
 
-    def get_faq_by_id(self, faq_id):
+    def get_faq_by_id(self, faq_id, bypass_cache=False):
         """Find a single FAQ by its ID."""
         if self._supabase_ok() and _is_valid_uuid(faq_id):
-            cached_faqs = self._cache_get("faqs:all", ttl=120.0)
+            cached_faqs = None if bypass_cache else self._cache_get("faqs:all", ttl=15.0)
             if cached_faqs is not None:
                 hit = next((dict(f) for f in cached_faqs if str(f.get("id")) == str(faq_id)), None)
                 if hit:
                     return hit
             try:
-                res = self.supabase_client.table("faqs").select("*").eq("id", str(faq_id)).execute()
+                res = self._run_sb(lambda c: c.table("faqs").select("*").eq("id", str(faq_id)).execute())
                 if res.data:
                     return res.data[0]
             except Exception as e:
@@ -740,7 +801,7 @@ class Database:
 
         if self._supabase_ok():
             try:
-                res = self.supabase_client.table("faqs").insert(new_item).execute()
+                res = self._run_sb(lambda c: c.table("faqs").insert(new_item).execute())
                 if res.data:
                     self.invalidate_cache("faqs:")
                     self.log_audit(generated_id, "create", new_item, admin_id, admin_username)
@@ -751,7 +812,7 @@ class Database:
                 if "is_active" in err_str or "created_by" in err_str:
                     fallback_item = {k: v for k, v in new_item.items() if k not in ("is_active", "created_by", "updated_by")}
                     try:
-                        res = self.supabase_client.table("faqs").insert(fallback_item).execute()
+                        res = self._run_sb(lambda c: c.table("faqs").insert(fallback_item).execute())
                         if res.data:
                             self.invalidate_cache("faqs:")
                             self.log_audit(generated_id, "create", fallback_item, admin_id, admin_username)
@@ -772,15 +833,15 @@ class Database:
             "updated_at": now_iso
         }
         if "question" in data:
-            fields_to_update["question"] = data["question"].strip()
+            fields_to_update["question"] = str(data["question"] or "").strip()
         if "answer" in data:
-            fields_to_update["answer"] = data["answer"].strip()
-        if "category" in data and data["category"].lower() in Config.CATEGORIES:
-            fields_to_update["category"] = data["category"].lower().strip()
+            fields_to_update["answer"] = str(data["answer"] or "").strip()
+        if "category" in data and str(data["category"] or "").lower() in Config.CATEGORIES:
+            fields_to_update["category"] = str(data["category"]).lower().strip()
         if "keywords" in data:
-            fields_to_update["keywords"] = data["keywords"].strip()
-        if "status" in data and data["status"].lower() in Config.STATUSES:
-            fields_to_update["status"] = data["status"].lower().strip()
+            fields_to_update["keywords"] = str(data["keywords"] or "").strip()
+        if "status" in data and str(data["status"] or "").lower() in Config.STATUSES:
+            fields_to_update["status"] = str(data["status"]).lower().strip()
             if fields_to_update["status"] == "inactive" and "is_active" not in data:
                 fields_to_update["is_active"] = False
             elif fields_to_update["status"] == "published" and "is_active" not in data:
@@ -788,6 +849,10 @@ class Database:
 
         if "is_active" in data:
             fields_to_update["is_active"] = bool(data["is_active"])
+        if "views_count" in data:
+            fields_to_update["views_count"] = int(data["views_count"] or 0)
+        if "upvotes_count" in data:
+            fields_to_update["upvotes_count"] = int(data["upvotes_count"] or 0)
 
         if admin_id and _is_valid_uuid(admin_id):
             fields_to_update["updated_by"] = str(admin_id)
@@ -798,9 +863,9 @@ class Database:
 
         if self._supabase_ok() and _is_valid_uuid(faq_id):
             try:
-                res = self.supabase_client.table("faqs").update(fields_to_update).eq("id", str(faq_id)).execute()
+                res = self._run_sb(lambda c: c.table("faqs").update(fields_to_update).eq("id", str(faq_id)).execute())
+                self.invalidate_cache("faqs:")
                 if res.data:
-                    self.invalidate_cache("faqs:")
                     self.log_audit(faq_id, action, fields_to_update, admin_id, admin_username)
                     return res.data[0]
             except Exception as e:
@@ -809,9 +874,9 @@ class Database:
                 if "is_active" in err_str or "updated_by" in err_str:
                     fallback_update = {k: v for k, v in fields_to_update.items() if k not in ("is_active", "updated_by")}
                     try:
-                        res = self.supabase_client.table("faqs").update(fallback_update).eq("id", str(faq_id)).execute()
+                        res = self._run_sb(lambda c: c.table("faqs").update(fallback_update).eq("id", str(faq_id)).execute())
+                        self.invalidate_cache("faqs:")
                         if res.data:
-                            self.invalidate_cache("faqs:")
                             self.log_audit(faq_id, action, fallback_update, admin_id, admin_username)
                             return res.data[0]
                     except Exception as e2:
@@ -839,7 +904,7 @@ class Database:
 
         if self._supabase_ok() and _is_valid_uuid(faq_id):
             try:
-                self.supabase_client.table("faqs").delete().eq("id", str(faq_id)).execute()
+                self._run_sb(lambda c: c.table("faqs").delete().eq("id", str(faq_id)).execute())
                 self.invalidate_cache("faqs:")
                 return True
             except Exception as e:
@@ -882,9 +947,9 @@ class Database:
             return new_upvotes
         return 0
 
-    def get_metrics(self):
+    def get_metrics(self, bypass_cache=False):
         """Compute summary dashboard metrics."""
-        all_faqs = self.get_faqs(status=None)
+        all_faqs = self.get_faqs(status=None, bypass_cache=bypass_cache)
         total = len(all_faqs)
         published = sum(1 for f in all_faqs if f.get("status") == "published")
         drafts = sum(1 for f in all_faqs if f.get("status") == "draft")
@@ -1871,10 +1936,7 @@ class Database:
             institutes = self._cache_get(cache_key, ttl=300.0)
             if institutes is None and self._supabase_ok():
                 try:
-                    query = self.supabase_client.table("institutes").select("*")
-                    if published_only:
-                        query = query.eq("is_published", True)
-                    res = query.order("institute_name").execute()
+                    res = self._run_sb(lambda c: (c.table("institutes").select("*").eq("is_published", True) if published_only else c.table("institutes").select("*")).order("institute_name").execute())
                     if res.data is not None:
                         institutes = res.data
                         self._cache_set(cache_key, institutes)
@@ -2935,7 +2997,10 @@ class Database:
             if cutoff_raw:
                 try:
                     cutoff_val = float(cutoff_raw)
-                    if score_type == "percentile" and (cutoff_val < 0.0 or cutoff_val > 100.0):
+                    if not math.isfinite(cutoff_val):
+                        row_errors.append(f"Cutoff value '{cutoff_raw}' must be a finite number.")
+                        cutoff_val = None
+                    elif score_type == "percentile" and (cutoff_val < 0.0 or cutoff_val > 100.0):
                         row_errors.append(f"Percentile cutoff {cutoff_val}% must be between 0.0 and 100.0.")
                     elif score_type == "rank" and cutoff_val < 1:
                         row_errors.append(f"Rank cutoff {int(cutoff_val)} must be a positive integer >= 1.")
@@ -2951,7 +3016,10 @@ class Database:
             if annual_fees_raw:
                 try:
                     annual_fees = float(annual_fees_raw)
-                    if annual_fees < 0:
+                    if not math.isfinite(annual_fees):
+                        row_errors.append(f"Annual fees '{annual_fees_raw}' must be a finite number.")
+                        annual_fees = None
+                    elif annual_fees < 0:
                         row_errors.append("Annual tuition fees cannot be negative.")
                 except ValueError:
                     row_errors.append(f"Annual fees '{annual_fees_raw}' is not a valid number.")
@@ -3701,10 +3769,7 @@ class Database:
         rows = None
         if self._supabase_ok():
             try:
-                q = self.supabase_client.table("important_dates").select("*")
-                if active_only:
-                    q = q.eq("is_active", True)
-                res = q.order("due_date", desc=False).execute()
+                res = self._run_sb(lambda c: (c.table("important_dates").select("*").eq("is_active", True) if active_only else c.table("important_dates").select("*")).order("due_date", desc=False).execute())
                 if res.data is not None and len(res.data) > 0:
                     rows = res.data
                 elif res.data is not None and len(res.data) == 0:
@@ -3780,7 +3845,7 @@ class Database:
         rows = None
         if self._supabase_ok():
             try:
-                res = self.supabase_client.table("latest_updates").select("*").order("created_at", desc=True).limit(limit).execute()
+                res = self._run_sb(lambda c: c.table("latest_updates").select("*").order("created_at", desc=True).limit(limit).execute())
                 if res.data is not None and len(res.data) > 0:
                     rows = res.data
                 elif res.data is not None and len(res.data) == 0:

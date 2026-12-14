@@ -15,9 +15,20 @@ from routes.email_service import (
 notifications_bp = Blueprint('notifications_bp', __name__)
 
 
+def _json_dict():
+    raw = request.get_json(silent=True)
+    return raw if isinstance(raw, dict) else {}
+
+
+def _clean_str(val, default=""):
+    if val is None:
+        return default
+    return str(val).strip()
+
+
 def _resolve_email(data=None):
     """Resolve target email from JSON payload, query params, or authenticated session."""
-    data = data or {}
+    data = data if isinstance(data, dict) else {}
     email = (
         data.get('email')
         or request.args.get('email')
@@ -76,7 +87,10 @@ def dispatch_due_date_reminders(base_url="", force=False):
         if not email or '@' not in email:
             continue
 
-        lead_days = int(sub.get('reminder_days_before') or 3)
+        try:
+            lead_days = int(sub.get('reminder_days_before') or 3)
+        except (TypeError, ValueError):
+            lead_days = 3
         name = sub.get('full_name') or 'Student'
 
         for d in dates:
@@ -187,7 +201,7 @@ def get_preferences():
 @notifications_bp.route('/api/notifications/subscribe', methods=['POST'])
 def save_preferences():
     """Save email notification preferences and optionally send a confirmation email."""
-    data = request.get_json(silent=True) or {}
+    data = dict(_json_dict())
     email = _resolve_email(data)
     if not email or '@' not in email:
         return jsonify({
@@ -233,7 +247,7 @@ def save_preferences():
 @notifications_bp.route('/api/notifications/test-email', methods=['POST'])
 def send_test_notification():
     """Send an immediate test notification & upcoming deadlines summary email."""
-    data = request.get_json(silent=True) or {}
+    data = _json_dict()
     email = _resolve_email(data)
     if not email or '@' not in email:
         return jsonify({
@@ -338,7 +352,7 @@ def cron_send_reminders():
             "message": "Unauthorized. Admin login or valid CRON_SECRET required."
         }), 401
 
-    data = request.get_json(silent=True) or {}
+    data = _json_dict()
     force = bool(data.get('force', False))
     summary = dispatch_due_date_reminders(base_url=_resolve_base_url(), force=force)
     return jsonify({
@@ -367,12 +381,12 @@ def admin_notifications_overview():
 @admin_required
 def admin_create_important_date():
     """Create a new important date / admission deadline for reminder emails."""
-    data = request.get_json(silent=True) or {}
-    title = (data.get('title') or '').strip()
-    due_date = (data.get('due_date') or '').strip()
-    category = (data.get('category') or 'cap_round').strip().lower()
-    description = (data.get('description') or '').strip()
-    action_url = (data.get('action_url') or '/profile').strip()
+    data = _json_dict()
+    title = _clean_str(data.get('title'))
+    due_date = _clean_str(data.get('due_date'))
+    category = _clean_str(data.get('category'), 'cap_round').lower()
+    description = _clean_str(data.get('description'))
+    action_url = _clean_str(data.get('action_url'), '/profile')
 
     if not title:
         return jsonify({"status": "error", "message": "Event title is required."}), 400
@@ -408,11 +422,11 @@ def admin_delete_important_date(date_id):
 @admin_required
 def admin_publish_update():
     """Publish a latest admissions update and broadcast via email to subscribed users."""
-    data = request.get_json(silent=True) or {}
-    title = (data.get('title') or '').strip()
-    category = (data.get('category') or 'admissions').strip().lower()
-    summary = (data.get('summary') or '').strip()
-    action_url = (data.get('action_url') or '/recommendations').strip()
+    data = _json_dict()
+    title = _clean_str(data.get('title'))
+    category = _clean_str(data.get('category'), 'admissions').lower()
+    summary = _clean_str(data.get('summary'))
+    action_url = _clean_str(data.get('action_url'), '/recommendations')
     send_now = bool(data.get('send_email', True))
 
     if not title or not summary:
@@ -483,7 +497,7 @@ def admin_publish_update():
 @admin_required
 def admin_send_reminders():
     """Manually trigger due-date reminder emails for upcoming important dates."""
-    data = request.get_json(silent=True) or {}
+    data = _json_dict()
     force = bool(data.get('force', False))
     summary = dispatch_due_date_reminders(base_url=_resolve_base_url(), force=force)
     return jsonify({

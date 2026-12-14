@@ -6,6 +6,7 @@ import hmac
 import hashlib
 import base64
 import random
+import tempfile
 import urllib.request
 import urllib.error
 from datetime import datetime
@@ -19,6 +20,20 @@ from routes.email_service import send_email, build_verification_code_email, is_s
 auth_bp = Blueprint('auth_bp', __name__)
 
 USER_PROFILES_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'data', 'user_profiles.json')
+_TMP_PROFILES_FILE = os.path.join(tempfile.gettempdir(), 'collegehub_user_profiles.json')
+_RUNTIME_PROFILES = {}
+
+
+def _json_dict():
+    """Safely parse request JSON body as a dictionary, never raising on non-dict JSON."""
+    raw = request.get_json(silent=True)
+    return raw if isinstance(raw, dict) else {}
+
+
+def _clean_str(val, default=""):
+    if val is None:
+        return default
+    return str(val).strip()
 
 
 def derive_name_from_email(email_or_id):
@@ -48,33 +63,51 @@ def compute_initials(name):
 
 
 def load_user_profiles():
-    """Load persistent user profiles from JSON storage."""
+    """Load persistent user profiles from JSON storage with serverless /tmp fallback."""
+    profiles = {}
     if os.path.exists(USER_PROFILES_FILE):
         try:
             with open(USER_PROFILES_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    profiles.update(loaded)
         except Exception as e:
             print(f"[USER PROFILES] Error reading {USER_PROFILES_FILE}: {e}")
-            return {}
-    return {}
+    if _RUNTIME_PROFILES:
+        profiles.update(_RUNTIME_PROFILES)
+    elif os.path.exists(_TMP_PROFILES_FILE):
+        try:
+            with open(_TMP_PROFILES_FILE, 'r', encoding='utf-8') as f:
+                loaded_tmp = json.load(f)
+                if isinstance(loaded_tmp, dict):
+                    profiles.update(loaded_tmp)
+        except Exception:
+            pass
+    return profiles
 
 
 def save_user_profile(email, profile_data):
-    """Save user profile to persistent JSON storage and Supabase if active."""
+    """Save user profile to persistent JSON storage (or /tmp on read-only serverless FS)."""
     if not email:
         return {}
-    email_key = email.strip().lower()
+    email_key = str(email).strip().lower()
     profiles = load_user_profiles()
-    existing = profiles.get(email_key, {})
+    existing = dict(profiles.get(email_key, {}))
     existing.update(profile_data)
     existing['email'] = email_key
     existing['updated_at'] = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     profiles[email_key] = existing
     try:
+        os.makedirs(os.path.dirname(USER_PROFILES_FILE), exist_ok=True)
         with open(USER_PROFILES_FILE, 'w', encoding='utf-8') as f:
             json.dump(profiles, f, indent=2)
     except Exception as e:
-        print(f"[USER PROFILES] Error saving {USER_PROFILES_FILE}: {e}")
+        _RUNTIME_PROFILES[email_key] = existing
+        try:
+            with open(_TMP_PROFILES_FILE, 'w', encoding='utf-8') as f:
+                json.dump(profiles, f, indent=2)
+        except Exception:
+            print(f"[USER PROFILES] Error saving {USER_PROFILES_FILE}: {e}")
     return existing
 
 
@@ -129,11 +162,11 @@ def sync_supabase_session():
     Sync client-side authenticated Supabase session with server-side Flask session.
     Takes access_token, user_id, email, user_metadata.
     """
-    data = request.get_json(silent=True) or {}
-    email = data.get('email', '').strip().lower()
-    full_name = data.get('full_name', '').strip()
-    role = data.get('role', 'student').strip().lower()
-    provider = data.get('provider', 'supabase')
+    data = _json_dict()
+    email = _clean_str(data.get('email')).lower()
+    full_name = _clean_str(data.get('full_name'))
+    role = _clean_str(data.get('role'), 'student').lower()
+    provider = _clean_str(data.get('provider'), 'supabase')
 
     if not email or '@' not in email:
         return jsonify({"status": "error", "message": "Valid email address required."}), 400
@@ -298,11 +331,11 @@ def login():
     Authenticate user (Student, Parent, Advisor/Admin) and take info from login page.
     Initializes session, records user details, and returns user profile.
     """
-    data = request.get_json(silent=True) or {}
-    identifier = data.get('identifier', '').strip()
-    password = data.get('password', '').strip()
-    role = data.get('role', 'student').strip().lower()
-    full_name_input = data.get('full_name', '').strip()
+    data = _json_dict()
+    identifier = _clean_str(data.get('identifier'))
+    password = _clean_str(data.get('password'))
+    role = _clean_str(data.get('role'), 'student').lower()
+    full_name_input = _clean_str(data.get('full_name'))
     remember_me = bool(data.get('remember_me', False))
 
     if not identifier:
@@ -419,13 +452,13 @@ def register():
     Register new student or parent user and take info from signup form.
     Initializes user session and returns user profile.
     """
-    data = request.get_json(silent=True) or {}
-    full_name = data.get('full_name', '').strip()
-    email = data.get('email', '').strip()
-    password = data.get('password', '').strip()
-    role = data.get('role', 'student').strip().lower()
-    program = data.get('program', 'Engineering').strip()
-    exam = data.get('exam', 'MHT-CET').strip()
+    data = _json_dict()
+    full_name = _clean_str(data.get('full_name'))
+    email = _clean_str(data.get('email'))
+    password = _clean_str(data.get('password'))
+    role = _clean_str(data.get('role'), 'student').lower()
+    program = _clean_str(data.get('program'), 'Engineering')
+    exam = _clean_str(data.get('exam'), 'MHT-CET')
 
     if not full_name:
         return jsonify({
@@ -584,28 +617,29 @@ def update_user_profile_endpoint():
     if not session.get('user_logged_in') or not session.get('user'):
         return jsonify({"status": "error", "message": "Authentication required to update profile."}), 401
 
-    data = request.get_json(silent=True) or {}
+    data = _json_dict()
     email = session.get('user_email') or (session.get('user') or {}).get('email')
 
     if not email or '@' not in email:
         return jsonify({"status": "error", "message": "Valid email address is required to update profile."}), 400
 
-    legal_name = data.get('legal_name', '').strip()
-    preferred_name = data.get('preferred_name', '').strip()
-    display_name = preferred_name or legal_name or data.get('name', '').strip()
+    legal_name = _clean_str(data.get('legal_name'))
+    preferred_name = _clean_str(data.get('preferred_name'))
+    display_name = preferred_name or legal_name or _clean_str(data.get('name'))
 
     profile_update = {
         "legal_name": legal_name,
         "preferred_name": preferred_name,
-        "phone": data.get('phone', '').strip(),
-        "dob": data.get('dob', '').strip(),
-        "domicile": data.get('domicile', '').strip(),
-        "address": data.get('address', '').strip(),
+        "phone": _clean_str(data.get('phone')),
+        "dob": _clean_str(data.get('dob')),
+        "domicile": _clean_str(data.get('domicile')),
+        "address": _clean_str(data.get('address')),
     }
     if display_name:
         profile_update["name"] = display_name
-    if 'role' in data:
-        profile_update["role"] = data['role']
+    req_role = _clean_str(data.get('role')).lower()
+    if req_role in ('student', 'parent'):
+        profile_update["role"] = req_role
 
     saved = save_user_profile(email, profile_update)
 
@@ -659,12 +693,12 @@ def google_login():
     Accepts google profile info (email, name, picture, sub/id).
     Creates or resumes user session.
     """
-    data = request.get_json(silent=True) or {}
-    email = data.get('email', '').strip().lower()
-    full_name = data.get('name', '').strip() or data.get('full_name', '').strip()
-    picture = data.get('picture', '').strip()
-    google_id = data.get('google_id', '').strip() or data.get('sub', '').strip()
-    role = data.get('role', 'student').strip().lower()
+    data = _json_dict()
+    email = _clean_str(data.get('email')).lower()
+    full_name = _clean_str(data.get('name')) or _clean_str(data.get('full_name'))
+    picture = _clean_str(data.get('picture'))
+    google_id = _clean_str(data.get('google_id')) or _clean_str(data.get('sub'))
+    role = _clean_str(data.get('role'), 'student').lower()
 
     if not email or '@' not in email:
         return jsonify({
@@ -1026,9 +1060,9 @@ def google_oauth_callback():
 @auth_bp.route('/api/auth/google/verify-token', methods=['POST'])
 def google_verify_token():
     """Verify Google / Supabase access token and initialize user session."""
-    data = request.get_json(silent=True) or {}
-    access_token = data.get('access_token', '').strip()
-    role = (data.get('role') or session.get('oauth_role') or 'student').strip().lower()
+    data = _json_dict()
+    access_token = _clean_str(data.get('access_token'))
+    role = (_clean_str(data.get('role')) or _clean_str(session.get('oauth_role')) or 'student').lower()
     if role not in ('student', 'parent'):
         role = 'student'
 
@@ -1060,8 +1094,8 @@ def send_reset_code():
     Generate a 6-digit verification code and dispatch it directly to the user's Gmail inbox via SMTP.
     Security Notice: The verification code is NEVER exposed in the JSON API response for client users.
     """
-    data = request.get_json(silent=True) or {}
-    email = data.get('email', '').strip().lower()
+    data = _json_dict()
+    email = _clean_str(data.get('email')).lower()
 
     if not email or '@' not in email:
         return jsonify({
@@ -1120,9 +1154,9 @@ def verify_reset_code():
     """
     Validate the 6-digit verification code provided by the student/parent.
     """
-    data = request.get_json(silent=True) or {}
-    email = data.get('email', '').strip().lower()
-    code = data.get('code', '').strip()
+    data = _json_dict()
+    email = _clean_str(data.get('email')).lower()
+    code = _clean_str(data.get('code'))
 
     if not email or '@' not in email:
         return jsonify({
@@ -1169,11 +1203,11 @@ def reset_password():
     """
     Confirm new password using either verified 6-digit code or signed reset_token and update credentials.
     """
-    data = request.get_json(silent=True) or {}
-    reset_token = (data.get('reset_token') or '').strip()
-    email = data.get('email', '').strip().lower()
-    code = data.get('code', '').strip()
-    new_password = data.get('new_password', '').strip()
+    data = _json_dict()
+    reset_token = _clean_str(data.get('reset_token'))
+    email = _clean_str(data.get('email')).lower()
+    code = _clean_str(data.get('code'))
+    new_password = _clean_str(data.get('new_password'))
 
     if reset_token:
         token_data = _verify_reset_token(reset_token)

@@ -3,6 +3,17 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def _env_int(key, default_val):
+    raw = os.getenv(key)
+    if raw is None or str(raw).strip() == '':
+        return default_val
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default_val
+
+
 class Config:
     SECRET_KEY = os.getenv('SECRET_KEY', 'collegehub-super-secret-key-2025')
     SUPABASE_URL = os.getenv('SUPABASE_URL', '').strip()
@@ -19,7 +30,7 @@ class Config:
 
     # Mail & Gmail SMTP Configuration
     SMTP_SERVER = os.getenv('SMTP_SERVER', 'smtp.gmail.com').strip()
-    SMTP_PORT = int(os.getenv('SMTP_PORT', '587'))
+    SMTP_PORT = _env_int('SMTP_PORT', 587)
     SMTP_USER = os.getenv('SMTP_USER', '').strip()
     SMTP_PASSWORD = os.getenv('SMTP_PASSWORD', '').strip()
     SMTP_FROM_NAME = os.getenv('SMTP_FROM_NAME', 'CollegeHub Admissions').strip()
@@ -37,8 +48,8 @@ class Config:
     OPENAI_COMPAT_MODEL = os.getenv('OPENAI_COMPAT_MODEL', '').strip()
     ANTHROPIC_API_KEY = os.getenv('ANTHROPIC_API_KEY', '').strip()
     CHATBOT_MODEL = os.getenv('CHATBOT_MODEL', 'claude-haiku-5-5').strip()
-    CHATBOT_MAX_TOKENS = int(os.getenv('CHATBOT_MAX_TOKENS', '700'))
-    CHATBOT_RATE_LIMIT_PER_MIN = int(os.getenv('CHATBOT_RATE_LIMIT_PER_MIN', '15'))
+    CHATBOT_MAX_TOKENS = _env_int('CHATBOT_MAX_TOKENS', 700)
+    CHATBOT_RATE_LIMIT_PER_MIN = _env_int('CHATBOT_RATE_LIMIT_PER_MIN', 15)
 
     # The 8 authorized FAQ categories required by CollegeHub
     CATEGORIES = [

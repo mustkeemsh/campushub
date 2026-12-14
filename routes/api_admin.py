@@ -7,6 +7,24 @@ from config import Config
 admin_bp = Blueprint('admin_bp', __name__, url_prefix='/api/admin')
 
 
+@admin_bp.after_request
+def _no_store_admin_responses(response):
+    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    response.headers['Pragma'] = 'no-cache'
+    return response
+
+
+def _json_dict():
+    raw = request.get_json(silent=True)
+    return raw if isinstance(raw, dict) else {}
+
+
+def _clean_str(val, default=""):
+    if val is None:
+        return default
+    return str(val).strip()
+
+
 def admin_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
@@ -22,9 +40,9 @@ def admin_required(f):
 @admin_bp.route('/login', methods=['POST'])
 def admin_login():
     """Authenticate administrator credentials and initialize session."""
-    data = request.get_json(silent=True) or {}
-    username = data.get('username', '').strip()
-    password = data.get('password', '').strip()
+    data = _json_dict()
+    username = _clean_str(data.get('username'))
+    password = _clean_str(data.get('password'))
 
     if not username or not password:
         return jsonify({
@@ -79,7 +97,7 @@ def admin_session_status():
 @admin_required
 def admin_metrics():
     """Retrieve summary dashboard counts and statistics."""
-    metrics = db.get_metrics()
+    metrics = db.get_metrics(bypass_cache=True)
     return jsonify({
         "status": "success",
         "data": metrics
@@ -97,7 +115,7 @@ def admin_list_faqs():
     status_filter = status if status and status != 'all' else None
     category_filter = category if category and category != 'all' else None
 
-    faqs = db.get_faqs(status=status_filter, category=category_filter, search=search)
+    faqs = db.get_faqs(status=status_filter, category=category_filter, search=search, bypass_cache=True)
     return jsonify({
         "status": "success",
         "data": faqs,
@@ -109,12 +127,12 @@ def admin_list_faqs():
 @admin_required
 def admin_create_faq():
     """Create a new FAQ record."""
-    data = request.get_json(silent=True) or {}
-    question = data.get('question', '').strip()
-    answer = data.get('answer', '').strip()
-    category = data.get('category', 'admissions').strip().lower()
-    keywords = data.get('keywords', '').strip()
-    status = data.get('status', 'published').strip().lower()
+    data = _json_dict()
+    question = _clean_str(data.get('question'))
+    answer = _clean_str(data.get('answer'))
+    category = _clean_str(data.get('category'), 'admissions').lower() or 'admissions'
+    keywords = _clean_str(data.get('keywords'))
+    status = _clean_str(data.get('status'), 'published').lower() or 'published'
 
     if not question:
         return jsonify({
@@ -160,19 +178,19 @@ def admin_create_faq():
 @admin_required
 def admin_update_faq(faq_id):
     """Update an existing FAQ entry."""
-    data = request.get_json(silent=True) or {}
-    faq = db.get_faq_by_id(faq_id)
+    data = _json_dict()
+    faq = db.get_faq_by_id(faq_id, bypass_cache=True)
     if not faq:
         return jsonify({
             "status": "error",
             "message": "FAQ entry not found."
         }), 404
 
-    question = data.get('question', '').strip()
-    answer = data.get('answer', '').strip()
-    category = data.get('category', '').strip().lower()
-    keywords = data.get('keywords', '').strip()
-    status = data.get('status', '').strip().lower()
+    question = _clean_str(data.get('question'))
+    answer = _clean_str(data.get('answer'))
+    category = _clean_str(data.get('category')).lower()
+    keywords = _clean_str(data.get('keywords'))
+    status = _clean_str(data.get('status')).lower()
 
     if 'question' in data and not question:
         return jsonify({
@@ -213,6 +231,11 @@ def admin_update_faq(faq_id):
         update_payload['is_active'] = bool(data['is_active'])
 
     updated = db.update_faq(faq_id, update_payload, admin_id=session.get('admin_id'), admin_username=session.get('admin_username', 'admin'))
+    if not updated:
+        return jsonify({
+            "status": "error",
+            "message": "Could not persist FAQ update to database."
+        }), 500
     return jsonify({
         "status": "success",
         "message": "FAQ updated successfully.",
@@ -224,8 +247,8 @@ def admin_update_faq(faq_id):
 @admin_required
 def admin_update_faq_status(faq_id):
     """Update only the status of an FAQ (published, draft, inactive)."""
-    data = request.get_json(silent=True) or {}
-    new_status = data.get('status', '').strip().lower()
+    data = _json_dict()
+    new_status = _clean_str(data.get('status')).lower()
 
     if new_status not in Config.STATUSES:
         return jsonify({
@@ -233,7 +256,7 @@ def admin_update_faq_status(faq_id):
             "message": f"Invalid status '{new_status}'. Allowed: {', '.join(Config.STATUSES)}"
         }), 400
 
-    faq = db.get_faq_by_id(faq_id)
+    faq = db.get_faq_by_id(faq_id, bypass_cache=True)
     if not faq:
         return jsonify({
             "status": "error",
@@ -241,6 +264,11 @@ def admin_update_faq_status(faq_id):
         }), 404
 
     updated = db.update_faq_status(faq_id, new_status, admin_id=session.get('admin_id'), admin_username=session.get('admin_username', 'admin'))
+    if not updated:
+        return jsonify({
+            "status": "error",
+            "message": "Could not update FAQ status in database."
+        }), 500
     return jsonify({
         "status": "success",
         "message": f"Status updated to '{new_status}'.",
@@ -252,7 +280,7 @@ def admin_update_faq_status(faq_id):
 @admin_required
 def admin_delete_faq(faq_id):
     """Delete an FAQ record."""
-    faq = db.get_faq_by_id(faq_id)
+    faq = db.get_faq_by_id(faq_id, bypass_cache=True)
     if not faq:
         return jsonify({
             "status": "error",
@@ -374,11 +402,11 @@ def admin_import_preview():
         academic_year = request.form.get('academic_year', '')
         date_checked = request.form.get('date_checked', '')
     else:
-        data = request.get_json(silent=True) or {}
-        csv_text = data.get('csv_text', '')
-        source_url = data.get('source_url', '')
-        academic_year = data.get('academic_year', '')
-        date_checked = data.get('date_checked', '')
+        data = _json_dict()
+        csv_text = _clean_str(data.get('csv_text'))
+        source_url = _clean_str(data.get('source_url'))
+        academic_year = _clean_str(data.get('academic_year'))
+        date_checked = _clean_str(data.get('date_checked'))
 
     if not csv_text:
         return jsonify({
@@ -404,14 +432,15 @@ def admin_import_commit():
     Commit validated records into the database in 'pending_approval' status.
     Imported records are NOT published until explicitly approved by an administrator.
     """
-    data = request.get_json(silent=True) or {}
-    valid_rows = data.get('valid_rows', [])
-    source_url = data.get('source_url', '').strip()
-    academic_year = data.get('academic_year', '').strip()
-    date_checked = data.get('date_checked', '').strip()
-    batch_name = data.get('batch_name', '').strip()
+    data = _json_dict()
+    raw_rows = data.get('valid_rows', [])
+    valid_rows = [r for r in raw_rows if isinstance(r, dict)] if isinstance(raw_rows, list) else []
+    source_url = _clean_str(data.get('source_url'))
+    academic_year = _clean_str(data.get('academic_year'))
+    date_checked = _clean_str(data.get('date_checked'))
+    batch_name = _clean_str(data.get('batch_name'))
 
-    if not valid_rows or not isinstance(valid_rows, list):
+    if not valid_rows:
         return jsonify({
             "status": "error",
             "message": "No valid rows provided for import."

@@ -575,10 +575,27 @@ def _branches_text(col):
     return f"**{col['name']}** has {len(names)} branches in the CAP 2025-26 list:\n" + "\n".join(f"- {n}" for n in names)
 
 
+def _dsy_kb_code(col):
+    """Map an institute record to its DSY CAP code (handles 4/5-digit and leading-1 autonomous codes like 06006 -> 16006)."""
+    kb = _kb()
+    if not kb:
+        return None
+    dsy_map = kb.get('dsy', {})
+    raw = str(col.get("code") or "").strip()
+    c5 = raw.zfill(5)
+    if c5 in dsy_map:
+        return c5
+    c4 = c5[-4:]
+    alt = f"1{c4}"
+    if alt in dsy_map:
+        return alt
+    return None
+
+
 def _dsy_text(col, query):
     """Direct Second Year (diploma) cutoffs. The DSY list only contains seat types that had allotments."""
     kb = _kb()
-    code = _kb_code(col) if kb else None
+    code = _dsy_kb_code(col) if kb else None
     data = (kb or {}).get('dsy', {}).get(code or '', {})
     if not data:
         return None
@@ -685,8 +702,263 @@ def _cache_courses_all():
 _INTENT_CUTOFF = re.compile(r'cut ?off|closing|percentile|%ile|rank|chance|admission|get admission|can i get|eligible', re.I)
 
 
+_PANEL_CAT_ORDER = ['OPEN', 'OBC', 'EWS', 'SEBC', 'SC', 'ST', 'TFWS', 'VJ', 'NT1', 'NT2', 'NT3']
+
+
+def _normalize_dsy_cat(seat_code):
+    s = str(seat_code or '').strip().upper()
+    if s in ('EWS', 'TFWS', 'ORPHAN'):
+        return s
+    if s == 'OBC-NCL':
+        return 'OBC'
+    if s.startswith(('G', 'L')) and len(s) > 1:
+        s = s[1:]
+    if s in ('OPEN', 'OBC', 'EWS', 'SC', 'ST', 'VJ', 'SEBC', 'TFWS'):
+        return s
+    return {
+        'NTB': 'NT1', 'NT-B': 'NT1',
+        'NTC': 'NT2', 'NT-C': 'NT2',
+        'NTD': 'NT3', 'NT-D': 'NT3',
+        'VJDT': 'VJ', 'DT': 'VJ', 'VJNT': 'VJ',
+    }.get(s, s or 'OTHER')
+
+
+def build_college_panel(col, query=""):
+    """Build structured overview, FE CAP cutoffs, DSY cutoffs, and branch/fee details for interactive chat tabs."""
+    kb = _kb() or {}
+    q = (query or '').lower()
+    terms = _branch_terms(query)
+    req_cat, gender = _category_gender(query)
+    default_cat = req_cat or 'OPEN'
+
+    asks_cutoff = bool(_INTENT_CUTOFF.search(q))
+    asks_branches = bool(re.search(r'\b(branches|branch list|courses|streams|offer|offers|programs?)\b', q))
+    asks_dsy = bool(re.search(r'\b(dsy|direct second year|diploma)\b', q))
+    asks_extra = bool(re.search(r'\b(fees?|hostel|placements?|package|salary|contact|website|phone)\b', q))
+
+    if asks_dsy:
+        default_tab = 'dsy'
+    elif (asks_cutoff or terms) and not asks_branches:
+        default_tab = 'fe'
+    elif asks_branches or asks_extra:
+        default_tab = 'branches'
+    else:
+        default_tab = 'overview'
+
+    fe_code = _kb_code(col)
+    dsy_code = _dsy_kb_code(col)
+    kb_courses = _cache_courses(fe_code) if fe_code else []
+
+    # 1. Database details (website, contacts, fees, placements, DB cutoffs if imported)
+    db_details = None
+    try:
+        inst = db.get_institute_by_any_code(col["code"], published_only=True)
+        if inst:
+            db_details = db.get_institute_details(inst.get("id"), published_only=True)
+    except Exception:
+        db_details = None
+
+    website = (db_details or {}).get("institute", {}).get("website") or col.get("website") or ""
+    contacts = [
+        {"type": c.get("contact_type") or "Contact", "value": c.get("contact_value")}
+        for c in ((db_details or {}).get("contacts") or [])[:4] if c.get("contact_value")
+    ]
+    placements = [
+        {"year": p.get("academic_year") or "", "metric": p.get("metric_type") or "package", "amount": _fmt_money(p.get("amount"))}
+        for p in ((db_details or {}).get("placement_stats") or [])[:4]
+    ]
+    fees = []
+    seen_fees = set()
+    for cr in ((db_details or {}).get("courses") or []):
+        for f in (cr.get("fees") or [])[:2]:
+            fk = (cr.get("course_name"), f.get("fee_component"), f.get("amount"))
+            if fk not in seen_fees:
+                seen_fees.add(fk)
+                fees.append({
+                    "course": cr.get("course_name") or cr.get("branch") or "B.Tech",
+                    "component": f.get("fee_component") or "total",
+                    "amount": _fmt_money(f.get("amount")),
+                    "year": f.get("academic_year") or ""
+                })
+
+    # 2. First Year (FE) Cutoffs grouped by category
+    fe_cutoffs = {}
+    if kb_courses and kb.get("rounds"):
+        for cat in _PANEL_CAT_ORDER:
+            cat_rows = []
+            for ch, nm in kb_courses:
+                cells = _course_cells(ch, cat, gender)
+                pref = cells.get('SL') or cells.get('HH') or next(iter(cells.values()), None)
+                if not pref:
+                    continue
+                latest_round = max(pref)
+                latest_code, latest_rank, latest_pct = pref[latest_round]
+                pool_key = 'SL' if 'SL' in cells else ('HH' if 'HH' in cells else next(iter(cells)))
+                cat_rows.append({
+                    "branch": nm,
+                    "choice_code": ch,
+                    "r1": round(pref['1'][2], 2) if '1' in pref else None,
+                    "r2": round(pref['2'][2], 2) if '2' in pref else None,
+                    "r3": round(pref['3'][2], 2) if '3' in pref else None,
+                    "r4": round(pref['4'][2], 2) if '4' in pref else None,
+                    "latest_round": f"R{latest_round}",
+                    "latest_pct": round(latest_pct, 2),
+                    "latest_rank": latest_rank,
+                    "seat_pool": _POOL_LABEL.get(pool_key, pool_key),
+                    "seat_code": latest_code,
+                })
+            if cat_rows:
+                cat_rows.sort(key=lambda x: -(x["latest_pct"] or 0))
+                fe_cutoffs[cat] = cat_rows
+
+    # Merge any verified DB First-Year cutoffs if KB has none
+    if not fe_cutoffs and db_details:
+        for cr in db_details.get("courses", []):
+            if (cr.get("admission_route") or "BTECH_FIRST_YEAR") != "BTECH_FIRST_YEAR":
+                continue
+            for x in (cr.get("cutoffs") or []):
+                c_key = str(x.get("category") or "OPEN").upper()
+                val = x.get("cutoff_value")
+                try:
+                    val_f = round(float(val), 2) if val is not None else None
+                except (TypeError, ValueError):
+                    val_f = None
+                fe_cutoffs.setdefault(c_key, []).append({
+                    "branch": cr.get("course_name") or cr.get("branch") or "",
+                    "choice_code": cr.get("choice_code") or "",
+                    "r1": val_f if x.get("cap_round") == 1 else None,
+                    "r2": val_f if x.get("cap_round") == 2 else None,
+                    "r3": val_f if x.get("cap_round") == 3 else None,
+                    "r4": val_f if x.get("cap_round") == 4 else None,
+                    "latest_round": f"R{x.get('cap_round') or 1}",
+                    "latest_pct": val_f,
+                    "latest_rank": x.get("rank") or x.get("merit_number"),
+                    "seat_pool": x.get("seat_pool") or "MH",
+                    "seat_code": x.get("seat_type_code") or c_key,
+                })
+
+    fe_categories = list(fe_cutoffs.keys())
+    if default_cat not in fe_cutoffs and fe_categories:
+        fe_default_cat = fe_categories[0]
+    else:
+        fe_default_cat = default_cat
+
+    # 3. Direct Second Year (DSY) Cutoffs grouped by category
+    dsy_cutoffs = {}
+    dsy_seen = set()
+    raw_dsy_kb = (kb.get("dsy") or {}).get(dsy_code or "", {})
+    for course_name, seats in sorted(raw_dsy_kb.items()):
+        for seat_code, pair in sorted(seats.items()):
+            rank_v, score_v = pair if isinstance(pair, (list, tuple)) and len(pair) >= 2 else (None, None)
+            cat_code = _normalize_dsy_cat(seat_code)
+            key = (course_name.lower(), str(seat_code).upper(), "CAP Round II")
+            if key in dsy_seen:
+                continue
+            dsy_seen.add(key)
+            dsy_cutoffs.setdefault(cat_code, []).append({
+                "branch": course_name,
+                "seat_code": seat_code,
+                "round": "CAP Round II",
+                "academic_year": "2026-27",
+                "marks": score_v,
+                "rank": rank_v,
+            })
+
+    # Enrich with DSY 2026-27 CAP Round I & II archive records matching this college
+    c_raw = str(col.get("code") or "").strip().lstrip("0")
+    c_alt = f"1{str(col.get('code') or '').strip().zfill(4)}".lstrip("0")
+    try:
+        for r in db._load_dsy_cutoffs_archive():
+            rc = str(r.get("college_code") or "").strip().lstrip("0")
+            if rc not in (c_raw, c_alt):
+                continue
+            b_name = r.get("branch_name") or r.get("branch_code") or ""
+            seat = r.get("seat_type_code") or r.get("category") or "OPEN"
+            cat_code = _normalize_dsy_cat(r.get("category") or seat)
+            rnd = r.get("round") or "CAP Round I"
+            key = (b_name.lower(), str(seat).upper(), rnd)
+            if key in dsy_seen:
+                continue
+            dsy_seen.add(key)
+            dsy_cutoffs.setdefault(cat_code, []).append({
+                "branch": b_name,
+                "seat_code": seat,
+                "round": rnd,
+                "academic_year": r.get("academic_year") or "2026-27",
+                "marks": r.get("cutoff_value"),
+                "rank": r.get("closing_rank") or r.get("rank"),
+            })
+    except Exception:
+        pass
+
+    ordered_dsy = {}
+    for c_key in _PANEL_CAT_ORDER + [k for k in dsy_cutoffs if k not in _PANEL_CAT_ORDER]:
+        if c_key in dsy_cutoffs:
+            dsy_cutoffs[c_key].sort(key=lambda x: (x["rank"] if isinstance(x["rank"], (int, float)) else 999999, x["branch"]))
+            ordered_dsy[c_key] = dsy_cutoffs[c_key]
+    dsy_categories = list(ordered_dsy.keys())
+    dsy_default_cat = default_cat if default_cat in ordered_dsy else (dsy_categories[0] if dsy_categories else 'OPEN')
+
+    # 4. Branches list
+    branches = sorted({nm for _, nm in kb_courses}) if kb_courses else sorted({
+        cr.get("course_name") or cr.get("branch")
+        for cr in ((db_details or {}).get("courses") or [])
+        if (cr.get("course_name") or cr.get("branch"))
+    })
+
+    return {
+        "code": str(col.get("code") or ""),
+        "kb_code": fe_code or str(col.get("code") or "").zfill(5),
+        "dsy_code": dsy_code or "",
+        "name": col["name"],
+        "address": col.get("address") or "",
+        "district": col.get("district") or "",
+        "region": col.get("region") or "",
+        "status": col.get("status") or "",
+        "minority": col.get("minority") or "",
+        "university": col.get("university") or "",
+        "intake": col.get("intake") or 0,
+        "website": website,
+        "contacts": contacts,
+        "fees": fees[:8],
+        "placements": placements,
+        "branches": branches,
+        "default_tab": default_tab,
+        "fe_default_category": fe_default_cat,
+        "fe_categories": fe_categories,
+        "fe_cutoffs": fe_cutoffs,
+        "dsy_default_category": dsy_default_cat,
+        "dsy_categories": dsy_categories,
+        "dsy_cutoffs": ordered_dsy,
+    }
+
+
+def college_widgets_for_query(query):
+    """Return interactive college panels/choices for a chatbot query even when AI mode handles text."""
+    colleges = _load()
+    if not colleges:
+        return {}
+    found, _ = _find_colleges(query)
+    if not found:
+        return {}
+    if len(found) > 3:
+        pool = sorted(found, key=lambda c: -(c.get("intake") or 0))[:8]
+        return {
+            "college_choices": [
+                {
+                    "name": c["name"],
+                    "code": str(c.get("code") or ""),
+                    "district": c.get("district") or "",
+                    "intake": c.get("intake") or 0,
+                }
+                for c in pool
+            ]
+        }
+    return {"college_panels": [build_college_panel(c, query) for c in found]}
+
+
 def answer(query):
-    """Return {"text": str, "kind": str} or None if this question isn't something we can answer locally."""
+    """Return {"text": str, "kind": str, ...} or None if this question isn't something we can answer locally."""
     colleges = _load()
     q = query.lower()
 
@@ -706,12 +978,27 @@ def answer(query):
     # 1) a specific college
     if found:
         if len(found) > 3:
-            return {"kind": "institute", "text": f"I found {len(found)} colleges that match. Which one do you mean?\n" + _list_colleges(found, 8)}
+            pool = sorted(found, key=lambda c: -(c.get("intake") or 0))[:8]
+            return {
+                "kind": "institute",
+                "text": f"I found {len(found)} colleges that match. Select a college below to view its details, First-Year cutoffs, and DSY cutoffs:\n" + _list_colleges(found, 8),
+                "college_choices": [
+                    {
+                        "name": c["name"],
+                        "code": str(c.get("code") or ""),
+                        "district": c.get("district") or "",
+                        "intake": c.get("intake") or 0,
+                    }
+                    for c in pool
+                ],
+            }
         parts = []
+        panels = []
         for c in found:
+            panels.append(build_college_panel(c, query))
             text = None
             if asks_dsy:
-                text = _dsy_text(c, query) or f"I don't have DSY cutoff data for **{c['name']}** with those filters."
+                text = _dsy_text(c, query) or f"Direct Second Year (DSY) summary for **{c['name']}** is loaded in the DSY Cutoffs tab below."
                 parts.append(text)
                 continue
             if text is None and (asks_cutoff or _branch_terms(query)) and not asks_branches:
@@ -726,7 +1013,7 @@ def answer(query):
                 and not any('More details in CollegeHub' in t for t in parts):
             parts.append("I don't have verified fee, hostel, placement or contact details for this college in CollegeHub yet. "
                          "Please check the college's official website or admission office for those.")
-        return {"kind": kind, "text": "\n\n".join(parts)}
+        return {"kind": kind, "text": "\n\n".join(parts), "college_panels": panels}
 
     # 2) "which colleges can I get with N percentile"
     if user_pct is not None:

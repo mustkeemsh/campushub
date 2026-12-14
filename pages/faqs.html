@@ -907,6 +907,7 @@
   </footer>
 
   <!-- Interactive JavaScript Logic -->
+  <script src="assets/js/chatbot-college-card.js"></script>
   <script>
     // Mobile navigation toggle
     function toggleMobileMenu() {
@@ -930,45 +931,59 @@
     }
 
     (function initCollegeHubFAQ() {
-      // Upvote toggle
+      const faqListEl = document.getElementById('faq-accordion-list');
+
+      // Upvote toggle (persists to /api/faqs/<id>/vote for database FAQs)
       window.vote = function(element) {
         const countSpan = element.querySelector('.count');
-        let current = parseInt(countSpan.innerText, 10);
+        let current = parseInt(countSpan.innerText, 10) || 0;
+        const article = element.closest('.faq-item');
+        const faqId = article ? article.getAttribute('data-faq-id') : '';
         if (element.dataset.voted === 'true') {
-          countSpan.innerText = current - 1;
+          countSpan.innerText = Math.max(0, current - 1);
           element.dataset.voted = 'false';
           element.classList.remove('bg-secondary-container', 'text-on-secondary-container');
         } else {
           countSpan.innerText = current + 1;
           element.dataset.voted = 'true';
           element.classList.add('bg-secondary-container', 'text-on-secondary-container');
+          if (faqId) {
+            fetch(`/api/faqs/${encodeURIComponent(faqId)}/vote`, { method: 'POST' })
+              .then(r => r.ok ? r.json() : null)
+              .then(d => {
+                if (d && typeof d.upvotes_count === 'number') {
+                  countSpan.innerText = d.upvotes_count;
+                }
+              })
+              .catch(() => {});
+          }
         }
       };
 
-      // Accordion Toggle
-      const toggles = document.querySelectorAll('.faq-toggle');
-      toggles.forEach(toggle => {
-        toggle.addEventListener('click', () => {
+      // Delegated Accordion Toggle (works for static SSR and live Supabase-rendered FAQs)
+      if (faqListEl) {
+        faqListEl.addEventListener('click', (e) => {
+          const toggle = e.target.closest('.faq-toggle');
+          if (!toggle || e.target.closest('.upvote-btn')) return;
           const article = toggle.closest('.faq-item');
-          const content = article.querySelector('.faq-content');
+          const content = article?.querySelector('.faq-content');
           const chevron = toggle.querySelector('.chevron-icon');
+          if (!content) return;
           const isExpanded = !content.classList.contains('hidden');
-
           if (isExpanded) {
             content.classList.add('hidden');
-            chevron.style.transform = 'rotate(0deg)';
+            if (chevron) chevron.style.transform = 'rotate(0deg)';
           } else {
             content.classList.remove('hidden');
-            chevron.style.transform = 'rotate(180deg)';
+            if (chevron) chevron.style.transform = 'rotate(180deg)';
           }
         });
-      });
+      }
 
       // Filter and Search Logic
       const searchInput = document.getElementById('faq-search-input');
       const clearSearchBtn = document.getElementById('clear-faq-search');
       const categoryPills = document.querySelectorAll('.cat-pill');
-      const faqItems = document.querySelectorAll('.faq-item');
       const emptyState = document.getElementById('faq-empty-state');
       const faqCountText = document.getElementById('faq-count-text');
       const resetBtn = document.getElementById('reset-filter-btn');
@@ -977,18 +992,20 @@
 
       function filterFAQs() {
         const query = (searchInput.value || '').trim().toLowerCase();
+        const faqItems = document.querySelectorAll('#faq-accordion-list .faq-item');
         let visibleCount = 0;
 
         faqItems.forEach(item => {
-          const itemCat = item.getAttribute('data-cat') || '';
+          const itemCat = (item.getAttribute('data-cat') || '').toLowerCase();
           const title = (item.querySelector('h2')?.innerText || '').toLowerCase();
           const bodyText = (item.querySelector('.faq-content')?.innerText || '').toLowerCase();
+          const kwText = (item.getAttribute('data-keywords') || '').toLowerCase();
 
           const matchesCategory = (currentCategory === 'all') || 
             (itemCat === currentCategory) || 
             (currentCategory === 'exams' && itemCat === 'examinations') || 
             (currentCategory === 'examinations' && itemCat === 'exams');
-          const matchesQuery = !query || title.includes(query) || bodyText.includes(query);
+          const matchesQuery = !query || title.includes(query) || bodyText.includes(query) || kwText.includes(query);
 
           if (matchesCategory && matchesQuery) {
             item.classList.remove('hidden');
@@ -1007,6 +1024,65 @@
         faqCountText.innerText = `Showing ${visibleCount} curated question${visibleCount === 1 ? '' : 's'}`;
         clearSearchBtn.classList.toggle('hidden', query.length === 0);
       }
+
+      const CAT_LABELS = {
+        admissions: 'Admissions',
+        courses: 'Courses',
+        fees: 'Fees & Aid',
+        cutoffs: 'Cutoffs',
+        placements: 'Placements',
+        examinations: 'Examinations',
+        departments: 'Departments',
+        facilities: 'Facilities'
+      };
+
+      function escAttr(str) {
+        return String(str || '').replace(/[&<>"']/g, function(m) {
+          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[m];
+        });
+      }
+
+      function renderLiveFaqs(faqs) {
+        if (!faqListEl || !Array.isArray(faqs)) return;
+        faqListEl.innerHTML = faqs.map(faq => {
+          const cat = (faq.category || 'admissions').toLowerCase();
+          const catLabel = CAT_LABELS[cat] || (cat.charAt(0).toUpperCase() + cat.slice(1));
+          const metaBadge = faq.keywords ? escAttr(faq.keywords.split(',')[0].trim()) : 'Official Verified Entry';
+          return `
+            <article class="faq-item bg-surface-container-lowest rounded-2xl shadow-sm border border-surface-container-high overflow-hidden transition-all duration-200" data-cat="${escAttr(cat)}" data-faq-id="${escAttr(faq.id)}" data-keywords="${escAttr(faq.keywords || '')}">
+              <button class="faq-toggle w-full text-left p-5 md:p-6 flex items-start justify-between gap-4">
+                <div class="flex flex-col gap-2 min-w-0">
+                  <div class="flex items-center gap-2.5 flex-wrap">
+                    <span class="px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-container text-[11px] font-bold uppercase tracking-wider">${escAttr(catLabel)}</span>
+                    <span class="text-on-surface-variant text-xs font-medium">${metaBadge}</span>
+                  </div>
+                  <h2 class="text-base sm:text-lg font-bold text-primary group-hover:text-secondary transition-colors">${escAttr(faq.question)}</h2>
+                </div>
+                <div class="flex items-center gap-3 shrink-0">
+                  <div class="upvote-btn flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container-low hover:bg-surface-container text-on-surface-variant hover:text-primary transition-colors cursor-pointer" onclick="event.stopPropagation(); vote(this);">
+                    <span class="material-symbols-outlined text-sm">thumb_up</span>
+                    <span class="text-xs font-semibold count">${Number(faq.upvotes_count || 0)}</span>
+                  </div>
+                  <span class="chevron-icon material-symbols-outlined text-on-surface-variant transition-transform duration-200">expand_more</span>
+                </div>
+              </button>
+              <div class="faq-content hidden px-5 pb-6 md:px-6 md:pb-6 text-on-surface">
+                <p class="text-xs sm:text-sm text-on-surface-variant leading-relaxed whitespace-pre-line">${escAttr(faq.answer)}</p>
+              </div>
+            </article>
+          `;
+        }).join('');
+        filterFAQs();
+      }
+
+      fetch('/api/faqs', { cache: 'no-store' })
+        .then(r => r.ok ? r.json() : null)
+        .then(payload => {
+          if (payload && payload.status === 'success' && Array.isArray(payload.data)) {
+            renderLiveFaqs(payload.data);
+          }
+        })
+        .catch(() => {});
 
       function setCategory(catKey) {
         currentCategory = catKey;
@@ -1109,21 +1185,28 @@
         scrollChatToBottom();
       }
 
-      function appendBotReply(contentHtml) {
+      function appendBotReply(contentHtml, widgetData) {
+        const hasWidgets = Boolean(widgetData && ((widgetData.college_panels && widgetData.college_panels.length) || (widgetData.college_choices && widgetData.college_choices.length)));
         const botDiv = document.createElement('div');
         botDiv.className = 'flex items-start gap-3 bot-message';
         botDiv.innerHTML = `
           <div class="w-8 h-8 rounded-xl bg-secondary-container text-secondary flex items-center justify-center shrink-0 mt-0.5">
             <span class="material-symbols-outlined text-sm">smart_toy</span>
           </div>
-          <div class="flex flex-col gap-1 max-w-[85%]">
+          <div class="flex flex-col gap-1 ${hasWidgets ? 'max-w-[95%] w-full' : 'max-w-[85%]'} min-w-0">
             <span class="text-[11px] text-on-surface-variant pl-1">CollegeHub Advisor &bull; Just now</span>
-            <div class="p-4 rounded-2xl rounded-tl-sm bg-surface-container-lowest text-on-surface text-xs sm:text-sm shadow-xs border border-surface-container-high leading-relaxed whitespace-pre-line">
+            <div class="bot-card-inner p-3.5 sm:p-4 rounded-2xl rounded-tl-sm bg-surface-container-lowest text-on-surface text-xs sm:text-sm shadow-xs border border-surface-container-high leading-relaxed whitespace-pre-line">
               ${contentHtml}
             </div>
           </div>
         `;
         chatMessages.insertBefore(botDiv, typingIndicator);
+        if (hasWidgets && window.CollegeHubChatWidgets) {
+          const cardHost = botDiv.querySelector('.bot-card-inner');
+          window.CollegeHubChatWidgets.renderInto(cardHost, widgetData, (qText) => {
+            if (qText) askBotQuestion(qText);
+          });
+        }
         scrollChatToBottom();
       }
 
@@ -1197,7 +1280,7 @@
               </div>
             `;
             rememberTurn(rawQuery, result.answer);
-            appendBotReply(verifiedHtml);
+            appendBotReply(verifiedHtml, result);
             chatMessages.querySelectorAll('.related-q-btn:not([data-bound])').forEach(btn => {
               btn.dataset.bound = '1';
               btn.addEventListener('click', () => askBotQuestion(btn.dataset.q));

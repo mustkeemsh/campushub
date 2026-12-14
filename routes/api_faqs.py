@@ -1,3 +1,4 @@
+import os
 import re
 import threading
 from flask import Blueprint, request, jsonify
@@ -160,11 +161,13 @@ def list_faqs():
     search = request.args.get('q', '').strip()
 
     faqs = db.get_faqs(status='published', category=category if category != 'all' else None, search=search, is_active=True)
-    return jsonify({
+    resp = jsonify({
         "status": "success",
         "data": faqs,
         "count": len(faqs)
     })
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
 
 
 @faqs_bp.route('/faqs/<faq_id>', methods=['GET'])
@@ -212,10 +215,10 @@ def get_categories():
 
 
 def _increment_views_async(faq_id):
-    """Increment FAQ view counter without blocking the chatbot HTTP response."""
+    """Increment FAQ view counter without blocking persistent local servers."""
     if not faq_id:
         return
-    if db._supabase_ok():
+    if db._supabase_ok() and not os.environ.get('VERCEL'):
         threading.Thread(target=db.increment_views, args=(faq_id,), daemon=True).start()
     else:
         db.increment_views(faq_id)
@@ -230,14 +233,19 @@ def _faq_only_response(user_message, ai_unavailable=False, context_text=None, me
         print(f"[chatbot] local advisor error: {exc}")
         local = None
     if local:
-        return jsonify({
+        payload = {
             "status": "matched",
             "matched": True,
             "source": "local",
             "answer": local["text"],
             "related": [],
             "disclaimer": "Based on the CAP institute list and verified CollegeHub records."
-        })
+        }
+        if local.get("college_panels"):
+            payload["college_panels"] = local["college_panels"]
+        if local.get("college_choices"):
+            payload["college_choices"] = local["college_choices"]
+        return jsonify(payload)
 
     # 2. Match strictly against administrator-approved published FAQs
     published_faqs = db.get_faqs(status='published')
@@ -313,8 +321,10 @@ def chat_assistant():
     CollegeHub database records and approved FAQs (see routes/chatbot_service.py). Without a key,
     or if the AI call fails, the endpoint immediately uses key-free CAP advisor / approved FAQs.
     """
-    data = request.get_json(silent=True) or {}
-    user_message = str(data.get('message', '')).strip()
+    raw_data = request.get_json(silent=True)
+    data = raw_data if isinstance(raw_data, dict) else {}
+    raw_msg = data.get('message')
+    user_message = (raw_msg if isinstance(raw_msg, str) else ('' if raw_msg is None else str(raw_msg))).strip()
 
     if not user_message:
         return jsonify({"status": "error", "message": "Message parameter is required."}), 400
@@ -357,7 +367,7 @@ def chat_assistant():
         if sc >= 3.0 * 0.7:
             related.append({"id": f.get("id"), "question": f.get("question"), "category": f.get("category")})
 
-    return jsonify({
+    ai_payload = {
         "status": "matched",
         "matched": True,
         "source": "ai",
@@ -365,7 +375,16 @@ def chat_assistant():
         "colleges": meta.get("institutes", []),
         "related": related[:3],
         "disclaimer": "AI-generated using CollegeHub data. Please verify important details on the official CET Cell / college website."
-    })
+    }
+    try:
+        widgets = local_advisor.college_widgets_for_query(user_message)
+        if widgets.get("college_panels"):
+            ai_payload["college_panels"] = widgets["college_panels"]
+        if widgets.get("college_choices"):
+            ai_payload["college_choices"] = widgets["college_choices"]
+    except Exception:
+        pass
+    return jsonify(ai_payload)
 
 
 @faqs_bp.route('/faqs/<faq_id>/vote', methods=['POST'])

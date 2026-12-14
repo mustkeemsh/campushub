@@ -880,7 +880,7 @@
 
     <!-- Interactive Chatbot Modal Dialog -->
     <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-primary/40 backdrop-blur-sm hidden transition-opacity" id="chatbotModal">
-      <div class="bg-surface-container-lowest w-full max-w-lg rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-surface-container-high animate-in fade-in zoom-in-95 duration-200">
+      <div class="bg-surface-container-lowest w-full max-w-xl rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-surface-container-high animate-in fade-in zoom-in-95 duration-200">
         <!-- Modal Header -->
         <div class="shrink-0 bg-primary-container text-on-primary p-5 flex items-center justify-between">
           <div class="flex items-center gap-3">
@@ -1228,9 +1228,10 @@
           const label = isAI ? 'AI Advisor' : isLocal ? 'CollegeHub Advisor' : (result.faq?.category || 'Verified');
           const bodyHtml = fmt ? formatBotText(result.answer) : escapeHtml(result.answer);
           const noteHtml = isAI ? `<p class="text-[10px] text-on-surface-variant mt-2">AI can make mistakes. Confirm cutoffs, fees and dates on the official CET Cell or college website.</p>` : '';
+          const hasWidgets = Boolean((result.college_panels && result.college_panels.length) || (result.college_choices && result.college_choices.length));
           botBubble.innerHTML = `
             <div class="w-7 h-7 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center shrink-0 text-xs font-bold">AI</div>
-            <div class="bg-surface-container-lowest p-3.5 rounded-2xl rounded-tl-none shadow-xs border border-surface-container-high max-w-[85%]">
+            <div class="bot-modal-card bg-surface-container-lowest p-3.5 rounded-2xl rounded-tl-none shadow-xs border border-surface-container-high ${hasWidgets ? 'max-w-[92%] w-full' : 'max-w-[85%]'} min-w-0">
               <div class="flex items-center gap-2 mb-2">
                 <span class="px-2 py-0.5 rounded-md bg-secondary-container text-on-secondary-container text-[10px] font-bold uppercase tracking-wider">
                   ${escapeHtml(label)}
@@ -1241,6 +1242,7 @@
               </div>
               <p class="text-xs sm:text-sm text-on-surface leading-relaxed whitespace-pre-line">${bodyHtml}</p>
               ${noteHtml}
+              <div class="bot-widget-host"></div>
               <div class="mt-2.5 pt-2 border-t border-surface-container-high flex items-center justify-between text-xs">
                 <a href="faqs.html" class="font-bold text-secondary hover:underline flex items-center gap-1">
                   Continue in Full Chat Workspace
@@ -1249,6 +1251,11 @@
               </div>
             </div>
           `;
+          if (hasWidgets && window.CollegeHubChatWidgets) {
+            window.CollegeHubChatWidgets.renderInto(botBubble.querySelector('.bot-widget-host'), result, (qText) => {
+              if (qText) sendChatSample(qText);
+            });
+          }
           modalChatHistory.push({ role: 'user', content: userQuery }, { role: 'assistant', content: result.answer });
           if (modalChatHistory.length > 12) modalChatHistory = modalChatHistory.slice(-12);
         } else {
@@ -1384,6 +1391,7 @@
       } catch (e) {}
     });
   </script>
+  <script src="assets/js/chatbot-college-card.js"></script>
   <script src="assets/js/demo-data.js"></script>
   <script src="assets/js/auth-session.js"></script>
 </body>

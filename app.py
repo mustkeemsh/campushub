@@ -1,5 +1,6 @@
 import os
 from flask import Flask, jsonify, request
+from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from config import Config
 from routes.views import views_bp
@@ -47,6 +48,24 @@ def create_app():
             "<p><a href='/'>&larr; Return to CollegeHub Homepage</a></p></body></html>"
         ), 404
 
+    @app.errorhandler(400)
+    def handle_bad_request(e):
+        if request.path.startswith('/api/'):
+            return jsonify({
+                "status": "error",
+                "message": "Invalid or malformed request payload."
+            }), 400
+        return "Bad Request", 400
+
+    @app.errorhandler(405)
+    def handle_method_not_allowed(e):
+        if request.path.startswith('/api/'):
+            return jsonify({
+                "status": "error",
+                "message": "HTTP method not allowed for this endpoint."
+            }), 405
+        return "Method Not Allowed", 405
+
     @app.errorhandler(500)
     def handle_server_error(e):
         if request.path.startswith('/api/'):
@@ -63,6 +82,18 @@ def create_app():
             "<p>An unexpected error occurred while processing your request.</p>"
             "<p><a href='/'>&larr; Return to CollegeHub Homepage</a></p></body></html>"
         ), 500
+
+    @app.errorhandler(Exception)
+    def handle_unexpected_exception(e):
+        if isinstance(e, HTTPException):
+            if request.path.startswith('/api/'):
+                return jsonify({
+                    "status": "error",
+                    "message": e.description or e.name
+                }), e.code or 500
+            return e
+        print(f"[APP UNHANDLED ERROR] {request.method} {request.path}: {e}")
+        return handle_server_error(e)
 
     return app
 

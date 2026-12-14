@@ -9,9 +9,9 @@ _warm_lock = threading.Lock()
 
 
 def _warm_chatbot_async():
-    """Preload CAP cutoff KB and published catalog in background when pages load."""
+    """Preload CAP cutoff KB and published catalog in background on persistent servers."""
     global _warm_started
-    if _warm_started:
+    if _warm_started or os.environ.get('VERCEL'):
         return
     try:
         if current_app.config.get('TESTING'):

@@ -1348,7 +1348,7 @@
     // Fetch and render metrics
     async function loadMetrics() {
       try {
-        const res = await fetch('/api/admin/metrics');
+        const res = await fetch('/api/admin/metrics', { cache: 'no-store' });
         if (!res.ok) return;
         const result = await res.json();
         if (result.status === 'success' && result.data) {
@@ -1385,7 +1385,7 @@
       }
 
       try {
-        const res = await fetch(url);
+        const res = await fetch(url, { cache: 'no-store' });
         if (!res.ok) {
           if (res.status === 401) {
             window.location.href = '/admin-login';

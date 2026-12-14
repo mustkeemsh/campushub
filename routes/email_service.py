@@ -19,7 +19,11 @@ def _get_smtp_credentials():
     smtp_user = (os.getenv('SMTP_USER') or Config.SMTP_USER or '').strip()
     smtp_pass = (os.getenv('SMTP_PASSWORD') or Config.SMTP_PASSWORD or '').strip()
     smtp_server = (os.getenv('SMTP_SERVER') or Config.SMTP_SERVER or 'smtp.gmail.com').strip() or 'smtp.gmail.com'
-    smtp_port = int(os.getenv('SMTP_PORT') or Config.SMTP_PORT or 587)
+    raw_port = os.getenv('SMTP_PORT')
+    try:
+        smtp_port = int(str(raw_port).strip()) if raw_port and str(raw_port).strip() else int(Config.SMTP_PORT or 587)
+    except (TypeError, ValueError):
+        smtp_port = 587
     # Google App Passwords are displayed in 4-character groups separated by spaces
     if 'gmail' in smtp_server.lower() and smtp_pass:
         smtp_pass = smtp_pass.replace(' ', '')
@@ -37,6 +41,9 @@ def send_email(to_email, subject, text_content, html_content=None):
     Dispatch a transactional or notification email via configured SMTP server.
     Returns (sent: bool, status_message: str).
     """
+    if not to_email or '@' not in str(to_email):
+        return False, "Invalid recipient email address."
+
     smtp_user, smtp_pass, smtp_server, smtp_port = _get_smtp_credentials()
 
     if not smtp_user or not smtp_pass:

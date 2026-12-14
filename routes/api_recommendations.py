@@ -1,10 +1,30 @@
 import os
 import json
+import math
 import re
 from flask import Blueprint, request, jsonify
 from config import Config
 
 recommendations_bp = Blueprint('recommendations_bp', __name__, url_prefix='/api')
+
+
+def _json_dict():
+    raw = request.get_json(silent=True)
+    return raw if isinstance(raw, dict) else {}
+
+
+def _clean_str(val, default=""):
+    if val is None:
+        return default
+    return str(val).strip()
+
+
+def _safe_float(val, default=None):
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else default
+    except (TypeError, ValueError):
+        return default
 
 # Load institute-to-university mapping for accurate university resolution
 UNIV_MAP_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'assets', 'data', 'institute_university_map.json')
@@ -476,21 +496,27 @@ def compute_dsy_recommendations(data):
     Enforces like-for-like comparison, strict category, quota, year, round, and branch matching.
     Does not invent cutoffs or college recommendations.
     """
-    diploma_branch = (data.get('diploma_branch') or data.get('diploma_stream') or '').strip()
-    metric_type = (data.get('metric_type') or data.get('score_type') or '').strip().lower()
+    if not isinstance(data, dict):
+        data = {}
+    diploma_branch = _clean_str(data.get('diploma_branch') or data.get('diploma_stream'))
+    metric_type = _clean_str(data.get('metric_type') or data.get('score_type')).lower()
     score_raw = data.get('score') if data.get('score') is not None else data.get('rank')
-    category = (data.get('category') or 'OPEN').strip().upper()
+    category = _clean_str(data.get('category'), 'OPEN').upper() or 'OPEN'
     preferred_branches = data.get('preferred_engineering_branches') or data.get('preferred_branches') or []
     preferred_districts = data.get('preferred_districts') or data.get('districts') or []
-    quota = (data.get('quota') or 'SL').strip().upper()
-    cap_round = (data.get('cap_round') or data.get('round') or 'CAP Round I').strip()
-    admission_year = (data.get('admission_year') or data.get('year') or '2026-2027').strip()
-    sort_by = (data.get('sort_by') or 'probability').strip()
+    quota = _clean_str(data.get('quota'), 'SL').upper() or 'SL'
+    cap_round = _clean_str(data.get('cap_round') or data.get('round'), 'CAP Round I') or 'CAP Round I'
+    admission_year = _clean_str(data.get('admission_year') or data.get('year'), '2026-2027') or '2026-2027'
+    sort_by = _clean_str(data.get('sort_by'), 'probability') or 'probability'
 
     if not isinstance(preferred_branches, list):
-        preferred_branches = [preferred_branches] if preferred_branches else []
+        preferred_branches = [str(preferred_branches).strip()] if preferred_branches else []
+    else:
+        preferred_branches = [str(b).strip() for b in preferred_branches if b is not None and str(b).strip()]
     if not isinstance(preferred_districts, list):
-        preferred_districts = [preferred_districts] if preferred_districts else []
+        preferred_districts = [str(preferred_districts).strip()] if preferred_districts else []
+    else:
+        preferred_districts = [str(d).strip() for d in preferred_districts if d is not None and str(d).strip()]
 
     # Validations
     if not diploma_branch:
@@ -504,9 +530,8 @@ def compute_dsy_recommendations(data):
     if score_raw is None or score_raw == '':
         return {"status": "error", "message": f"Valid numeric score for diploma {norm_metric_type} is required."}, 400
 
-    try:
-        score = float(score_raw)
-    except (TypeError, ValueError):
+    score = _safe_float(score_raw)
+    if score is None:
         return {"status": "error", "message": f"Valid numeric score is required for diploma {norm_metric_type}."}, 400
 
     if norm_metric_type == 'rank':
@@ -672,11 +697,10 @@ def compute_dsy_recommendations(data):
         closing_marks = rec.get("closing_marks") or rec.get("score") or (rec.get("cutoff_value") if rec_score_type in ("marks", "percentile") else None)
 
         if norm_metric_type == "rank":
-            if closing_rank is None and rec_score_type == "rank" and rec.get("cutoff_value") is not None:
-                try:
-                    closing_rank = int(round(float(rec.get("cutoff_value"))))
-                except (ValueError, TypeError):
-                    closing_rank = None
+            closing_rank_num = _safe_float(closing_rank)
+            if closing_rank_num is None and rec_score_type == "rank" and rec.get("cutoff_value") is not None:
+                closing_rank_num = _safe_float(rec.get("cutoff_value"))
+            closing_rank = int(round(closing_rank_num)) if closing_rank_num is not None else None
 
             if closing_rank is None:
                 explanation = f"Metric Mismatch: Uploaded cutoff for {rec.get('college_name')} uses {rec_score_type} rather than rank. Direct Second Year comparisons require like-for-like metrics."
@@ -716,11 +740,12 @@ def compute_dsy_recommendations(data):
 
         else:
             # norm_metric_type == "marks"
+            closing_marks = _safe_float(closing_marks)
             if closing_marks is None:
-                try:
-                    closing_marks = float(rec.get("cutoff_value") or rec.get("score") or rec.get("closing_value"))
-                except (ValueError, TypeError):
-                    closing_marks = None
+                raw_mark = rec.get("cutoff_value") if rec.get("cutoff_value") is not None else (
+                    rec.get("score") if rec.get("score") is not None else rec.get("closing_value")
+                )
+                closing_marks = _safe_float(raw_mark)
 
             if closing_marks is None:
                 explanation = f"Metric Mismatch: Uploaded cutoff for {rec.get('college_name')} uses rank rather than marks. Direct Second Year comparisons require like-for-like metrics."
@@ -826,7 +851,7 @@ def get_dsy_recommendations():
     Strictly isolated from First-Year engineering cutoffs.
     Does not invent cutoffs or college recommendations.
     """
-    data = request.get_json(silent=True) or {}
+    data = _json_dict()
     res, code = compute_dsy_recommendations(data)
     return jsonify(res), code
 
@@ -837,21 +862,23 @@ def get_college_recommendations():
     Compute verified college recommendations based on student profile.
     Strictly prevents cross-exam or mixed score-type comparisons.
     """
-    data = request.get_json(silent=True) or {}
+    data = _json_dict()
     if data.get('admission_type') in ('dsy', 'dse') or data.get('admission_route') == 'BTECH_DSY' or data.get('diploma_branch'):
         res, code = compute_dsy_recommendations(data)
         return jsonify(res), code
 
-    exam = data.get('exam', '').strip()
-    score_type = data.get('score_type', '').strip().lower()
+    exam = _clean_str(data.get('exam'))
+    score_type = _clean_str(data.get('score_type')).lower()
     score_raw = data.get('score')
-    category = data.get('category', 'OPEN').strip()
-    preferred_course = data.get('preferred_course', 'B.Tech').strip()
+    category = _clean_str(data.get('category'), 'OPEN') or 'OPEN'
+    preferred_course = _clean_str(data.get('preferred_course'), 'B.Tech') or 'B.Tech'
     preferred_branches = data.get('preferred_branches', [])
-    sort_by = data.get('sort_by', 'match_percentage').strip()
+    sort_by = _clean_str(data.get('sort_by'), 'match_percentage') or 'match_percentage'
 
     if not isinstance(preferred_branches, list):
-        preferred_branches = [preferred_branches] if preferred_branches else []
+        preferred_branches = [str(preferred_branches).strip()] if preferred_branches else []
+    else:
+        preferred_branches = [str(b).strip() for b in preferred_branches if b is not None and str(b).strip()]
 
     if not exam:
         return jsonify({"status": "error", "message": "Entrance exam is required."}), 400
@@ -859,9 +886,8 @@ def get_college_recommendations():
     if not score_type or score_type not in ('percentile', 'rank'):
         return jsonify({"status": "error", "message": "Valid score type (percentile, rank) is required. Marks scoring has been discontinued."}), 400
 
-    try:
-        score = float(score_raw)
-    except (TypeError, ValueError):
+    score = _safe_float(score_raw)
+    if score is None:
         return jsonify({"status": "error", "message": "Valid numeric score is required."}), 400
 
     # Type-specific score range validation
@@ -918,7 +944,7 @@ def get_college_recommendations():
                     "score_type": imp.get("score_type"),
                     "category": imp.get("category"),
                     "quota": imp.get("quota"),
-                    "year": int(imp.get("academic_year", 2024)[:4]) if imp.get("academic_year") and imp.get("academic_year")[:4].isdigit() else 2024,
+                    "year": (lambda ay: int(ay[:4]) if len(ay) >= 4 and ay[:4].isdigit() else 2024)(str(imp.get("academic_year") or "2024")),
                     "round": imp.get("round", "CAP Rounds 1–4"),
                     "closing_value": imp.get("closing_value") or imp.get("cutoff_value"),
                     "round_cutoffs": imp.get("round_cutoffs"),
@@ -989,7 +1015,7 @@ def get_college_recommendations():
             rec["round"] = "CAP Rounds 1–4"
 
         # Rule 1: Normalized exam match (handles MHT-CET vs MHTCET, JEE Main vs JEE-Main)
-        norm_rec_exam = rec['exam'].lower().replace('-', ' ')
+        norm_rec_exam = str(rec.get('exam') or '').lower().replace('-', ' ')
         if norm_rec_exam != norm_exam:
             continue
 
@@ -1150,8 +1176,8 @@ def get_college_recommendations():
 
     elif sort_by == 'fees_low_high':
         def fee_sort_key(item):
-            fee = item.get("record", {}).get("annual_fees_inr")
-            fee_val = float(fee) if fee and float(fee) > 0 else float('inf')
+            fee_num = _safe_float(item.get("record", {}).get("annual_fees_inr"))
+            fee_val = fee_num if fee_num is not None and fee_num > 0 else float('inf')
             m_type = item.get("match_type")
             type_order = 0 if m_type == "historical_match" else (1 if m_type == "more_competitive" else 2)
             return (fee_val, type_order)

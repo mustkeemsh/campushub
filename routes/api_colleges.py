@@ -77,11 +77,12 @@ def list_courses():
         published_only=True
     )
 
-    # Attach parent institute basic info for each course
+    # Attach parent institute basic info for each course in O(1) per course
+    inst_map = {str(i.get("id")): i for i in db.get_institutes(published_only=True) if i.get("id")}
     enriched = []
     for c in courses:
         item = dict(c)
-        inst = db.get_institute_by_id(c.get("institute_id"), published_only=True)
+        inst = inst_map.get(str(c.get("institute_id")))
         if inst:
             item["institute_code"] = inst.get("institute_code")
             item["institute_name"] = inst.get("institute_name")
