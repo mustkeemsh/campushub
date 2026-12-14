@@ -1573,13 +1573,25 @@
       if (modal) modal.classList.add('hidden');
     }
 
+    async function parseAdminJson(res) {
+      if (res.status === 401) {
+        window.location.href = '/admin-login';
+        return { status: 'error', message: 'Session expired. Redirecting to login.' };
+      }
+      try {
+        return await res.json();
+      } catch (_) {
+        return { status: 'error', message: `Server returned HTTP ${res.status}` };
+      }
+    }
+
     async function confirmDeactivateAction() {
       if (!faqToDeactivateId) return;
       try {
         const res = await fetch(`/api/admin/faqs/${faqToDeactivateId}`, {
           method: 'DELETE'
         });
-        const result = await res.json();
+        const result = await parseAdminJson(res);
         if (res.ok && result.status === 'success') {
           showToast('FAQ Deactivated', 'The FAQ has been deactivated and removed from the active student portal.');
           closeDeactivateModal();
@@ -1639,7 +1651,7 @@
           });
         }
 
-        const result = await res.json();
+        const result = await parseAdminJson(res);
         if (res.ok && result.status === 'success') {
           showToast(editId ? 'FAQ Updated' : 'FAQ Published', result.message || 'Record successfully updated.');
           closeModal();
@@ -1667,7 +1679,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ status: nextStatus })
         });
-        const result = await res.json();
+        const result = await parseAdminJson(res);
         if (res.ok && result.status === 'success') {
           showToast('Status Updated', `FAQ status switched to '${nextStatus}'.`);
           loadFAQs();

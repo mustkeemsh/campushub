@@ -53,6 +53,7 @@ def send_email(to_email, subject, text_content, html_content=None):
     use_ssl = _env_bool('SMTP_USE_SSL', Config.SMTP_USE_SSL)
     use_tls = _env_bool('SMTP_USE_TLS', Config.SMTP_USE_TLS)
 
+    server = None
     try:
         msg = MIMEMultipart('alternative')
         msg['Subject'] = subject
@@ -72,12 +73,20 @@ def send_email(to_email, subject, text_content, html_content=None):
 
         server.login(smtp_user, smtp_pass)
         server.send_message(msg)
-        server.quit()
         print(f"[EMAIL SUCCESS] Sent '{subject}' to {to_email}")
         return True, "Email delivered via SMTP."
     except Exception as e:
         print(f"[EMAIL ERROR] Could not send '{subject}' to {to_email}: {e}")
         return False, str(e)
+    finally:
+        if server is not None:
+            try:
+                server.quit()
+            except Exception:
+                try:
+                    server.close()
+                except Exception:
+                    pass
 
 
 def _wrap_branded_email(header_subtitle, title, body_html, recipient_email="", base_url=""):

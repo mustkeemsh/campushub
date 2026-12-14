@@ -227,6 +227,8 @@ class Database:
         self.use_live_supabase = False
         self._cache_lock = threading.Lock()
         self._read_cache = {}
+        self._dsy_lock = threading.Lock()
+        self._dsy_cutoffs_cache = None
         self._supabase_backoff_until = 0.0
 
         if HAS_SUPABASE_LIB and Config.SUPABASE_URL and Config.SUPABASE_KEY:
@@ -2648,7 +2650,7 @@ class Database:
                 matched_fee = course_fees[0]
 
             item_exam = "MHT-CET" if primary_cut.get("cutoff_type") == "percentile" else "JEE Main"
-            city_val = inst.get("address", "").split(",")[0].strip() if inst.get("address") else (inst.get("district") or "")
+            city_val = inst.get("district") or (inst.get("address", "").split(",")[0].strip() if inst.get("address") else "")
 
             record = {
                 "id": primary_cut.get("id"),
@@ -2658,7 +2660,8 @@ class Database:
                 "campus_type": inst.get("institute_type", "Autonomous Institute"),
                 "city": city_val,
                 "district": inst.get("district"),
-                "state": inst.get("region") or "Maharashtra",
+                "region": inst.get("region") or "",
+                "state": "Maharashtra",
                 "program": "B.Tech",
                 "branch_code": course.get("branch"),
                 "branch_name": course.get("course_name"),
@@ -2724,27 +2727,29 @@ class Database:
         """
         Loads the official verified 2026-27 Direct Second Year Engineering (DSY/DSE)
         cutoffs archive extracted from the Maharashtra State CET Cell CAP Matrix PDF.
-        Cached in-memory for instant high-speed retrieval.
+        Cached in-memory with thread-safe initialization for concurrent requests.
         """
-        if hasattr(self, "_dsy_cutoffs_cache") and self._dsy_cutoffs_cache:
+        if self._dsy_cutoffs_cache is not None:
             return self._dsy_cutoffs_cache
 
-        import os, json
-        data_path = os.path.join(os.path.dirname(__file__), "assets", "data", "dsy_2026_enriched_cutoffs.json")
-        if not os.path.exists(data_path):
-            data_path = os.path.join(os.getcwd(), "assets", "data", "dsy_2026_enriched_cutoffs.json")
-
-        if os.path.exists(data_path):
-            try:
-                with open(data_path, "r", encoding="utf-8") as f:
-                    self._dsy_cutoffs_cache = json.load(f)
+        with self._dsy_lock:
+            if self._dsy_cutoffs_cache is not None:
                 return self._dsy_cutoffs_cache
-            except Exception as e:
-                print(f"Notice loading DSY cutoffs archive: {e}")
-                self._dsy_cutoffs_cache = []
-                return []
-        self._dsy_cutoffs_cache = []
-        return []
+
+            import json
+            data_path = os.path.join(os.path.dirname(__file__), "assets", "data", "dsy_2026_enriched_cutoffs.json")
+            if not os.path.exists(data_path):
+                data_path = os.path.join(os.getcwd(), "assets", "data", "dsy_2026_enriched_cutoffs.json")
+
+            if os.path.exists(data_path):
+                try:
+                    with open(data_path, "r", encoding="utf-8") as f:
+                        self._dsy_cutoffs_cache = json.load(f)
+                    return self._dsy_cutoffs_cache
+                except Exception as e:
+                    print(f"Notice loading DSY cutoffs archive: {e}")
+            self._dsy_cutoffs_cache = []
+            return self._dsy_cutoffs_cache
 
     def get_approved_dsy_cutoffs(self, diploma_branch=None, engineering_branches=None, category=None, quota=None, cap_round=None, academic_year=None, districts=None, score_type=None, score=None):
         """
@@ -2759,7 +2764,7 @@ class Database:
         existing_ids = set()
 
         # 1. Include local store cutoffs (for unit tests and runtime admin-added records)
-        for c in self._local_cutoffs:
+        for c in list(self._local_cutoffs):
             if c.get("status") == "approved" and c.get("is_active", True):
                 if c.get("admission_route") == "BTECH_DSY" or str(c.get("exam", "")).upper() in ("DSE", "DSY"):
                     cid = str(c.get("id"))
@@ -2769,7 +2774,7 @@ class Database:
 
         # 2. Merge official verified 2026-27 DSY cutoffs archive (CAP Round I & II)
         archive_records = self._load_dsy_cutoffs_archive()
-        for c in archive_records:
+        for c in list(archive_records):
             cid = str(c.get("id"))
             if cid not in existing_ids:
                 joined_results.append(c)
@@ -3506,12 +3511,17 @@ class Database:
                 print(f"Supabase batch approval error: {e}. Updating in local store.")
 
         # Update in local store and publish normalized relational records
-        for b in self._local_import_batches:
+        found_local = False
+        for b in list(self._local_import_batches):
             if b.get("id") == batch_id:
+                found_local = True
                 b["status"] = "approved"
                 b["approved_by"] = admin_username
                 b["approved_at"] = now_iso
                 b["updated_at"] = now_iso
+
+        if not found_local and approved_count == 0 and not any(c.get("batch_id") == batch_id for c in list(self._local_cutoffs)):
+            return None
 
         for c in self._local_cutoffs:
             if c.get("batch_id") == batch_id:
@@ -3583,10 +3593,15 @@ class Database:
                 self._trip_supabase_backoff(e)
                 print(f"Supabase batch reject error: {e}. Updating in local store.")
 
-        for b in self._local_import_batches:
+        found_local = False
+        for b in list(self._local_import_batches):
             if b.get("id") == batch_id:
+                found_local = True
                 b["status"] = "rejected"
                 b["updated_at"] = now_iso
+
+        if not found_local and not any(c.get("batch_id") == batch_id for c in list(self._local_cutoffs)):
+            return None
 
         for c in self._local_cutoffs:
             if c.get("batch_id") == batch_id:

@@ -1294,8 +1294,22 @@
           continue;
         }
 
-        // Rule 5: City preference soft matching
-        const matchesCity = preferredCities.length === 0 || preferredCities.includes(record.city);
+        // Rule 5: District / city & Home University Region preference matching
+        const normCities = (preferredCities || []).map(c => String(c || '').trim().toLowerCase()).filter(Boolean);
+        const allowAllCities = normCities.length === 0 || normCities.includes('all') || normCities.includes('all districts');
+        let matchesCity = allowAllCities;
+        if (!allowAllCities) {
+          const recCity = String(record.city || record.district || '').trim().toLowerCase();
+          matchesCity = normCities.some(c => {
+            if (c === recCity) return true;
+            if ((c === 'mumbai suburban' || c === 'mumbai city') && recCity === 'mumbai') return true;
+            if (c === 'chhatrapati sambhajinagar' && (recCity.includes('sambhajinagar') || recCity.includes('aurangabad'))) return true;
+            return recCity.includes(c) || c.includes(recCity);
+          });
+          if (!matchesCity) {
+            continue;
+          }
+        }
 
         // Rule 6: Handle Insufficient Cutoff Data
         if (record.status === 'insufficient_data' || (studentScoreType === 'percentile' ? recordPercentile === null : !recordRank)) {

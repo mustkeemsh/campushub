@@ -1,11 +1,15 @@
 *.pdf
 *.pptx
 *.db
+*.log
+assets/data/dsy_2026_cap_cutoffs.json
 data/raw_pdfs/
 data/extracted_*.json
 scripts/
 tests/
 db/*.py
+tmp/
+.pytest_cache/
 __pycache__/
 *.pyc
 .vscode/

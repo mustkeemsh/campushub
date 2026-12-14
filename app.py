@@ -15,6 +15,11 @@ from routes.api_notifications import notifications_bp
 def create_app():
     app = Flask(__name__, static_folder=None)
     app.config.from_object(Config)
+    app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
+    app.config['SESSION_COOKIE_HTTPONLY'] = True
+    app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+    if os.environ.get('VERCEL'):
+        app.config['SESSION_COOKIE_SECURE'] = True
 
     # Ensure secret key is set
     app.secret_key = Config.SECRET_KEY
@@ -30,6 +35,34 @@ def create_app():
     app.register_blueprint(colleges_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(notifications_bp)
+
+    @app.after_request
+    def add_security_headers(response):
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+        response.headers.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
+        return response
+
+    @app.route('/api/health', methods=['GET'])
+    def health_check():
+        from database import db
+        from routes import local_advisor
+        from routes.email_service import is_smtp_configured
+        try:
+            kb_cols = len(local_advisor._load() or [])
+        except Exception:
+            kb_cols = 0
+        try:
+            dsy_count = len(db._load_dsy_cutoffs_archive() or [])
+        except Exception:
+            dsy_count = 0
+        return jsonify({
+            "status": "ok",
+            "db_mode": "supabase" if db._supabase_ok() else "local_fallback",
+            "cap_kb_colleges": kb_cols,
+            "dsy_archive_records": dsy_count,
+            "smtp_configured": is_smtp_configured(),
+        }), 200
 
     @app.errorhandler(404)
     def handle_not_found(e):
@@ -65,6 +98,15 @@ def create_app():
                 "message": "HTTP method not allowed for this endpoint."
             }), 405
         return "Method Not Allowed", 405
+
+    @app.errorhandler(413)
+    def handle_payload_too_large(e):
+        if request.path.startswith('/api/'):
+            return jsonify({
+                "status": "error",
+                "message": "Uploaded payload exceeds the 16 MB limit."
+            }), 413
+        return "Payload Too Large", 413
 
     @app.errorhandler(500)
     def handle_server_error(e):

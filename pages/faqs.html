@@ -907,7 +907,7 @@
   </footer>
 
   <!-- Interactive JavaScript Logic -->
-  <script src="assets/js/chatbot-college-card.js"></script>
+  <script src="/assets/js/chatbot-college-card.js"></script>
   <script>
     // Mobile navigation toggle
     function toggleMobileMenu() {
@@ -1122,6 +1122,7 @@
       const urlParams = new URLSearchParams(window.location.search);
       const urlCat = urlParams.get('category') || urlParams.get('cat');
       const urlQuery = urlParams.get('q') || urlParams.get('search');
+      const urlAsk = urlParams.get('ask') || urlParams.get('q');
 
       if (urlCat) {
         setCategory(urlCat.toLowerCase());
@@ -1195,7 +1196,7 @@
           </div>
           <div class="flex flex-col gap-1 ${hasWidgets ? 'max-w-[95%] w-full' : 'max-w-[85%]'} min-w-0">
             <span class="text-[11px] text-on-surface-variant pl-1">CollegeHub Advisor &bull; Just now</span>
-            <div class="bot-card-inner p-3.5 sm:p-4 rounded-2xl rounded-tl-sm bg-surface-container-lowest text-on-surface text-xs sm:text-sm shadow-xs border border-surface-container-high leading-relaxed whitespace-pre-line">
+            <div class="bot-card-inner p-3.5 sm:p-4 rounded-2xl rounded-tl-sm bg-surface-container-lowest text-on-surface text-xs sm:text-sm shadow-xs border border-surface-container-high leading-relaxed">
               ${contentHtml}
             </div>
           </div>
@@ -1234,7 +1235,12 @@
             body: JSON.stringify({ message: rawQuery, history: chatHistory })
           });
 
-          const result = await response.json();
+          let result = {};
+          try {
+            result = await response.json();
+          } catch (_) {
+            result = { status: 'error', message: 'Unexpected server response.' };
+          }
           typingIndicator.classList.add('hidden');
 
           if (result.matched && result.status === 'matched') {
@@ -1272,9 +1278,7 @@
                     <span class="material-symbols-outlined text-[13px]">${trustIcon}</span> ${trustLabel}
                   </span>
                 </div>
-                <div class="text-on-surface leading-relaxed">
-                  ${bodyHtml}
-                </div>
+                <div class="text-on-surface leading-relaxed whitespace-pre-line">${bodyHtml}</div>
                 ${noteHtml}
                 ${relatedChipsHtml}
               </div>
@@ -1350,6 +1354,12 @@
         focusChatbotInput();
         handleQuery(q);
       };
+
+      if (urlAsk && urlAsk.trim()) {
+        setTimeout(() => {
+          window.askBotQuestion(urlAsk.trim());
+        }, 80);
+      }
 
       clearChatBtn.addEventListener('click', () => {
         chatHistory = [];

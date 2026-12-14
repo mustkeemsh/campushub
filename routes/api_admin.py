@@ -321,52 +321,43 @@ def _data_file(filename):
     return os.path.join(base_dir, 'assets', 'data', filename)
 
 
+def _send_csv_data_file(filename):
+    path = _data_file(filename)
+    if not os.path.exists(path):
+        return jsonify({
+            "status": "error",
+            "message": f"Data file '{filename}' is not available."
+        }), 404
+    return send_file(
+        path,
+        mimetype='text/csv',
+        as_attachment=True,
+        download_name=filename
+    )
+
+
 @admin_bp.route('/import/template', methods=['GET'])
 def admin_download_import_template():
     """Download blank CSV template for Maharashtra colleges, courses, fees, and cutoffs."""
-    template_path = _data_file('maharashtra_colleges_cutoffs_template.csv')
-    return send_file(
-        template_path,
-        mimetype='text/csv',
-        as_attachment=True,
-        download_name='maharashtra_colleges_cutoffs_template.csv'
-    )
+    return _send_csv_data_file('maharashtra_colleges_cutoffs_template.csv')
 
 
 @admin_bp.route('/import/sample', methods=['GET'])
 def admin_download_import_sample():
     """Download pre-populated sample CSV of authentic Maharashtra colleges and cutoffs."""
-    sample_path = _data_file('maharashtra_colleges_cutoffs_sample.csv')
-    return send_file(
-        sample_path,
-        mimetype='text/csv',
-        as_attachment=True,
-        download_name='maharashtra_colleges_cutoffs_sample.csv'
-    )
+    return _send_csv_data_file('maharashtra_colleges_cutoffs_sample.csv')
 
 
 @admin_bp.route('/import/dsy-template', methods=['GET'])
 def admin_download_dsy_template():
     """Download official blank CSV template for Direct Second Year Engineering (DSY/DSE) cutoffs."""
-    template_path = _data_file('maharashtra_dse_cutoffs_template.csv')
-    return send_file(
-        template_path,
-        mimetype='text/csv',
-        as_attachment=True,
-        download_name='maharashtra_dse_cutoffs_template.csv'
-    )
+    return _send_csv_data_file('maharashtra_dse_cutoffs_template.csv')
 
 
 @admin_bp.route('/import/dsy-sample', methods=['GET'])
 def admin_download_dsy_sample():
     """Download sample CSV with authentic Maharashtra Direct Second Year Engineering (DSY/DSE) format."""
-    sample_path = _data_file('maharashtra_dse_cutoffs_sample.csv')
-    return send_file(
-        sample_path,
-        mimetype='text/csv',
-        as_attachment=True,
-        download_name='maharashtra_dse_cutoffs_sample.csv'
-    )
+    return _send_csv_data_file('maharashtra_dse_cutoffs_sample.csv')
 
 
 @admin_bp.route('/import/preview', methods=['POST'])
@@ -512,6 +503,11 @@ def admin_approve_import_batch(batch_id):
     """
     admin_username = session.get('admin_username', 'admin')
     res = db.approve_import_batch(batch_id, admin_username=admin_username)
+    if not res:
+        return jsonify({
+            "status": "error",
+            "message": f"Import batch '{batch_id}' not found."
+        }), 404
     return jsonify({
         "status": "success",
         "data": res
@@ -524,6 +520,11 @@ def admin_reject_import_batch(batch_id):
     """Reject an import batch and mark records as rejected."""
     admin_username = session.get('admin_username', 'admin')
     res = db.reject_import_batch(batch_id, admin_username=admin_username)
+    if not res:
+        return jsonify({
+            "status": "error",
+            "message": f"Import batch '{batch_id}' not found."
+        }), 404
     return jsonify({
         "status": "success",
         "data": res

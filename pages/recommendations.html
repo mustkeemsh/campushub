@@ -510,66 +510,143 @@
                     </select>
                   </div>
 
-                  <!-- Preferred Cities Checkboxes -->
+                  <!-- Home University / CAP Region (Matches DSY) -->
                   <div>
-                    <label class="block text-xs font-bold text-primary mb-1.5">
-                      Preferred Cities / Hubs <span
-                        class="text-xs text-on-surface-variant font-normal">(Optional)</span>
+                    <label for="fe-region-select" class="block text-xs font-bold text-primary dark:text-slate-200 mb-1.5">
+                      Home University Region <span class="text-xs text-on-surface-variant font-normal">(Optional)</span>
                     </label>
-                    <div class="space-y-1.5 text-xs font-semibold text-on-surface">
-                      <label class="flex items-center gap-2 cursor-pointer">
-                        <input type="checkbox" name="preferredCities" value="Pune" checked
-                          class="rounded text-secondary focus:ring-secondary">
-                        <span>Pune Region</span>
-                      </label>
-                      <label class="flex items-center gap-2 cursor-pointer">
-                        <input type="checkbox" name="preferredCities" value="Mumbai" checked
-                          class="rounded text-secondary focus:ring-secondary">
-                        <span>Mumbai Metropolitan</span>
-                      </label>
-                      <label class="flex items-center gap-2 cursor-pointer">
-                        <input type="checkbox" name="preferredCities" value="Sangli"
-                          class="rounded text-secondary focus:ring-secondary">
-                        <span>Western Maharashtra (Sangli/Kolhapur)</span>
-                      </label>
-                      <label class="flex items-center gap-2 cursor-pointer">
-                        <input type="checkbox" name="preferredCities" value="Chhatrapati Sambhajinagar"
-                          class="rounded text-secondary focus:ring-secondary">
-                        <span>Marathwada / Vidarbha</span>
-                      </label>
-                    </div>
+                    <select id="fe-region-select"
+                      class="w-full px-4 py-3 rounded-xl bg-surface-container dark:bg-slate-800/80 border border-surface-container-high dark:border-slate-700 text-on-surface dark:text-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-secondary/40 focus:bg-surface-container-lowest dark:focus:bg-slate-900 transition-all">
+                      <option value="any" selected>Any / State-Level (All Regions)</option>
+                      <option value="SPPU">Pune Region — Savitribai Phule Pune Univ (SPPU)</option>
+                      <option value="MU">Mumbai / Konkan Region — Univ of Mumbai (MU)</option>
+                      <option value="DBATU">Konkan / State Tech — DBATU Lonere</option>
+                      <option value="RTMNU">Nagpur / Vidarbha Region — RTMNU</option>
+                      <option value="BAMU">Sambhajinagar / Marathwada — BAMU</option>
+                      <option value="SUK">Kolhapur / Sangli Region — Shivaji Univ (SUK)</option>
+                      <option value="SRTMUN">Nanded / Latur Region — SRTMUN</option>
+                      <option value="SGBAU">Amravati Region — Sant Gadge Baba Univ (SGBAU)</option>
+                      <option value="KBCNMU">Nashik / North Maharashtra — KBCNMU</option>
+                    </select>
+                    <p class="text-[11px] text-on-surface-variant dark:text-slate-400 mt-1.5">CAP region or Home University jurisdiction.</p>
                   </div>
 
                   <!-- Budget Range (Optional) -->
                   <div>
-                    <label for="budget-select" class="block text-xs font-bold text-primary mb-1.5">
+                    <label for="budget-select" class="block text-xs font-bold text-primary dark:text-slate-200 mb-1.5">
                       Annual Tuition Budget <span class="text-xs text-on-surface-variant font-normal">(Optional)</span>
                     </label>
                     <select id="budget-select"
-                      class="w-full px-4 py-3 rounded-xl bg-surface-container border border-surface-container-high text-on-surface text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-secondary/40 focus:bg-surface-container-lowest transition-all">
+                      class="w-full px-4 py-3 rounded-xl bg-surface-container dark:bg-slate-800/80 border border-surface-container-high dark:border-slate-700 text-on-surface dark:text-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-secondary/40 focus:bg-surface-container-lowest dark:focus:bg-slate-900 transition-all">
                       <option value="">No Budget Constraint (Any)</option>
                       <option value="50000">Under ₹50,000 / year (Govt Fees)</option>
                       <option value="120000">Up to ₹1,20,000 / year</option>
                       <option value="200000">Up to ₹2,00,000 / year</option>
                       <option value="300000">Up to ₹3,00,000 / year</option>
                     </select>
-                    <p class="text-[11px] text-on-surface-variant mt-1.5">Helps filter scholarship / fee tiers.</p>
+                    <p class="text-[11px] text-on-surface-variant dark:text-slate-400 mt-1.5">Helps filter scholarship / fee tiers.</p>
                   </div>
 
                   <!-- Hostel Accommodation Preference (Optional) -->
                   <div>
-                    <label for="hostel-select" class="block text-xs font-bold text-primary mb-1.5">
+                    <label for="hostel-select" class="block text-xs font-bold text-primary dark:text-slate-200 mb-1.5">
                       Hostel Requirement <span class="text-xs text-on-surface-variant font-normal">(Optional)</span>
                     </label>
                     <select id="hostel-select"
-                      class="w-full px-4 py-3 rounded-xl bg-surface-container border border-surface-container-high text-on-surface text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-secondary/40 focus:bg-surface-container-lowest transition-all">
+                      class="w-full px-4 py-3 rounded-xl bg-surface-container dark:bg-slate-800/80 border border-surface-container-high dark:border-slate-700 text-on-surface dark:text-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-secondary/40 focus:bg-surface-container-lowest dark:focus:bg-slate-900 transition-all">
                       <option value="any" selected>No Preference (Hostel or Day Scholar)</option>
                       <option value="required">Hostel Accommodation Required</option>
                       <option value="day_scholar">Day Scholar / Commuter Only</option>
                     </select>
-                    <p class="text-[11px] text-on-surface-variant mt-1.5">Checks on-campus residential housing.</p>
+                    <p class="text-[11px] text-on-surface-variant dark:text-slate-400 mt-1.5">Checks on-campus residential housing.</p>
                   </div>
 
+                </div>
+
+                <!-- Preferred Districts / Cities in Maharashtra (Same grid as DSY) -->
+                <div class="mt-6 space-y-3">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-primary dark:text-slate-200">Select Preferred Districts / Cities <span
+                        class="text-xs text-on-surface-variant font-normal">(Leave empty or select All for statewide search)</span>:</span>
+                    <button type="button" onclick="toggleAllFeDistricts()"
+                      class="text-xs font-bold text-secondary hover:underline">Toggle All / Clear</button>
+                  </div>
+                  <div
+                    class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 text-xs font-semibold text-on-surface"
+                    id="fe-districts-grid">
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="Pune" checked
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>Pune</span>
+                    </label>
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="Mumbai Suburban" checked
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>Mumbai Sub.</span>
+                    </label>
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="Mumbai City" checked
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>Mumbai City</span>
+                    </label>
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="Thane"
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>Thane</span>
+                    </label>
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="Nashik"
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>Nashik</span>
+                    </label>
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="Nagpur"
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>Nagpur</span>
+                    </label>
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="Chhatrapati Sambhajinagar"
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>Sambhajinagar</span>
+                    </label>
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="Kolhapur"
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>Kolhapur</span>
+                    </label>
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="Sangli"
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>Sangli</span>
+                    </label>
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="Solapur"
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>Solapur</span>
+                    </label>
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="Amravati"
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>Amravati</span>
+                    </label>
+                    <label
+                      class="flex items-center gap-2 p-2 rounded-xl bg-surface-container-low hover:bg-surface-container border border-surface-container-high/60 cursor-pointer transition-colors">
+                      <input type="checkbox" name="preferredCities" value="All"
+                        class="rounded text-secondary focus:ring-secondary">
+                      <span>All Districts</span>
+                    </label>
+                  </div>
                 </div>
               </div>
             </div>
@@ -752,16 +829,16 @@
                     </label>
                     <select id="dsy-university-select"
                       class="w-full px-4 py-3 rounded-xl bg-surface-container border border-surface-container-high text-on-surface text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-secondary/40 focus:bg-surface-container-lowest transition-all">
-                      <option value="any" selected>Any / State-Level (No Preference)</option>
-                      <option value="SPPU">Savitribai Phule Pune University (SPPU)</option>
-                      <option value="MU">University of Mumbai (MU)</option>
-                      <option value="DBATU">Dr. Babasaheb Ambedkar Tech Univ (DBATU Lonere)</option>
-                      <option value="RTMNU">Rashtrasant Tukadoji Maharaj Nagpur Univ (RTMNU)</option>
-                      <option value="BAMU">Dr. Babasaheb Ambedkar Marathwada Univ (BAMU)</option>
-                      <option value="SUK">Shivaji University Kolhapur (SUK)</option>
-                      <option value="SRTMUN">Swami Ramanand Teerth Marathwada Univ (SRTMUN)</option>
-                      <option value="SGBAU">Sant Gadge Baba Amravati Univ (SGBAU)</option>
-                      <option value="KBCNMU">Kavayitri Bahinabai Chaudhari North Maharashtra Univ</option>
+                      <option value="any" selected>Any / State-Level (All Regions)</option>
+                      <option value="SPPU">Pune Region — Savitribai Phule Pune Univ (SPPU)</option>
+                      <option value="MU">Mumbai / Konkan Region — Univ of Mumbai (MU)</option>
+                      <option value="DBATU">Konkan / State Tech — DBATU Lonere</option>
+                      <option value="RTMNU">Nagpur / Vidarbha Region — RTMNU</option>
+                      <option value="BAMU">Sambhajinagar / Marathwada — BAMU</option>
+                      <option value="SUK">Kolhapur / Sangli Region — Shivaji Univ (SUK)</option>
+                      <option value="SRTMUN">Nanded / Latur Region — SRTMUN</option>
+                      <option value="SGBAU">Amravati Region — Sant Gadge Baba Univ (SGBAU)</option>
+                      <option value="KBCNMU">Nashik / North Maharashtra — KBCNMU</option>
                     </select>
                     <p class="text-[11px] text-on-surface-variant mt-1.5">Diploma institute jurisdiction determines Home University.</p>
                   </div>
@@ -1269,6 +1346,12 @@
 
   <!-- Interactive Page Controller -->
   <script>
+    function escHtml(val) {
+      return String(val == null ? '' : val).replace(/[&<>"']/g, function(m) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[m];
+      });
+    }
+
     // State
     let currentAdmissionMode = 'fe'; // 'fe' (First Year) or 'dsy' (Direct Second Year)
     let currentProfile = null;
@@ -1331,6 +1414,8 @@
       renderDsyPriorityList();
       renderDsyBranchBank();
       handleDsyMetricChange();
+      bindDistrictAllBehavior('preferredCities');
+      bindDistrictAllBehavior('dsyDistricts');
 
       // Check URL query parameters to support direct navigation into DSY mode
       try {
@@ -1476,10 +1561,73 @@
       renderDsyPriorityList();
     }
 
+    function toggleDistrictGroup(inputName) {
+      const checkboxes = document.querySelectorAll(`input[name="${inputName}"]`);
+      const nonAll = Array.from(checkboxes).filter(cb => cb.value !== 'All');
+      const allCb = Array.from(checkboxes).find(cb => cb.value === 'All');
+      const allChecked = nonAll.length > 0 && nonAll.every(cb => cb.checked);
+      nonAll.forEach(cb => cb.checked = !allChecked);
+      if (allCb) allCb.checked = false;
+    }
+
     function toggleAllDsyDistricts() {
-      const checkboxes = document.querySelectorAll('input[name="dsyDistricts"]');
-      const areSomeChecked = Array.from(checkboxes).some(cb => cb.checked);
-      checkboxes.forEach(cb => cb.checked = !areSomeChecked);
+      toggleDistrictGroup('dsyDistricts');
+    }
+
+    function toggleAllFeDistricts() {
+      toggleDistrictGroup('preferredCities');
+    }
+
+    function bindDistrictAllBehavior(inputName) {
+      const checkboxes = Array.from(document.querySelectorAll(`input[name="${inputName}"]`));
+      const allCb = checkboxes.find(cb => cb.value === 'All');
+      if (!allCb) return;
+      checkboxes.forEach(cb => {
+        cb.addEventListener('change', () => {
+          if (cb === allCb && allCb.checked) {
+            checkboxes.forEach(other => { if (other !== allCb) other.checked = false; });
+          } else if (cb !== allCb && cb.checked && allCb.checked) {
+            allCb.checked = false;
+          }
+        });
+      });
+    }
+
+    function computeClientProbability(scoreVal, closingVal, mode) {
+      const s = parseFloat(scoreVal);
+      const c = parseFloat(closingVal);
+      if (isNaN(s) || isNaN(c) || c <= 0 && mode === 'rank') {
+        return { matchPercentage: null, admissionProbability: null, probabilityTier: null };
+      }
+      let matchPct = null;
+      let probPct = null;
+      if (mode === 'rank') {
+        const diff = c - s;
+        if (diff >= 0) {
+          const ratio = diff / c;
+          probPct = 75.0 + 24.0 * Math.min(1.0, ratio / 0.30);
+          matchPct = 75.0 + 25.0 * Math.min(1.0, ratio / 0.50);
+        } else {
+          const defR = Math.abs(diff) / c;
+          if (defR <= 0.15) probPct = 75.0 - 45.0 * (defR / 0.15);
+          else if (defR <= 0.40) probPct = 30.0 - 20.0 * ((defR - 0.15) / 0.25);
+          else probPct = Math.max(5.0, 10.0 - (defR - 0.40) * 10.0);
+          matchPct = Math.max(0.0, 70.0 - 70.0 * Math.min(1.0, defR / 0.50));
+        }
+      } else {
+        matchPct = s >= c ? (s > 0 ? (c / s) * 100.0 : 100.0) : (c > 0 ? (s / c) * 100.0 : 0.0);
+        const diff = s - c;
+        if (diff >= 0) probPct = 75.0 + 24.0 * Math.min(1.0, diff / 3.0);
+        else if (diff >= -2.0) probPct = 75.0 - 45.0 * (Math.abs(diff) / 2.0);
+        else if (diff >= -5.0) probPct = 30.0 - 20.0 * ((Math.abs(diff) - 2.0) / 3.0);
+        else probPct = Math.max(5.0, 10.0 - (Math.abs(diff) - 5.0));
+      }
+      matchPct = Math.min(100.0, Math.max(0.0, Math.round(matchPct * 10) / 10));
+      probPct = Math.min(99.0, Math.max(5.0, Math.round(probPct * 10) / 10));
+      const tier = probPct >= 85.0
+        ? 'Very High (Safe)'
+        : (probPct >= 70.0 ? 'High (Target)' : (probPct >= 50.0 ? 'Moderate (CAP 2–4 Possibility)' : (probPct >= 25.0 ? 'Low (Reach)' : 'Very Low (Ambitious)')));
+      return { matchPercentage: matchPct, admissionProbability: probPct, probabilityTier: tier };
     }
 
     function handleScoreTypeChange() {
@@ -1667,7 +1815,7 @@
       }
 
       if (filtered.length === 0) {
-        bank.innerHTML = `<span class="text-xs text-on-surface-variant italic py-2">No saved branches found matching "${branchSearchQuery}".</span>`;
+        bank.innerHTML = `<span class="text-xs text-on-surface-variant italic py-2">No saved branches found matching "${escHtml(branchSearchQuery)}".</span>`;
         return;
       }
 
@@ -1848,6 +1996,7 @@
       }
 
       const cities = Array.from(document.querySelectorAll('input[name="preferredCities"]:checked')).map(cb => cb.value);
+      const feRegion = document.getElementById('fe-region-select')?.value || 'any';
 
       currentProfile = {
         admissionType: 'fe',
@@ -1860,6 +2009,7 @@
         preferredCourse: document.getElementById('course-select').value,
         preferredBranches: [...selectedBranchesOrder],
         preferredState: document.getElementById('state-select').value,
+        preferredRegion: feRegion,
         preferredCities: cities,
         budgetMax: document.getElementById('budget-select').value,
         hostelPreference: document.getElementById('hostel-select').value
@@ -1870,8 +2020,14 @@
       document.getElementById('rev-score').textContent = `${currentProfile.score} ${currentProfile.scoreType === 'percentile' ? '%' : 'Rank'}`;
       document.getElementById('rev-academics').textContent = `Class 10: ${currentProfile.class10Percentage}% | Class 12: ${currentProfile.class12Percentage}%`;
       document.getElementById('rev-category').textContent = `${currentProfile.category} (Category Verified)`;
+      const revQuota = document.getElementById('rev-quota');
+      if (revQuota) {
+        revQuota.textContent = feRegion !== 'any'
+          ? `Home University / Region: ${feRegion} (SL / HU)`
+          : 'Home University / State Level Quota (HU / SL)';
+      }
       document.getElementById('rev-course').textContent = currentProfile.preferredCourse;
-      document.getElementById('rev-location').textContent = `Regions: ${cities.length > 0 ? cities.join(', ') : 'Any in ' + currentProfile.preferredState}`;
+      document.getElementById('rev-location').textContent = `Districts: ${cities.length > 0 && !cities.includes('All') ? cities.join(', ') : 'All ' + currentProfile.preferredState + ' Districts'}`;
 
       const revBranches = document.getElementById('rev-branches');
       revBranches.innerHTML = currentProfile.preferredBranches.map((b, i) => `
@@ -1894,10 +2050,9 @@
       window.scrollTo({ top: 120, behavior: 'smooth' });
     }
 
-    function resetFlowToStart() {
+    function _resetFormSelections() {
       currentProfile = null;
       rawRecommendations = [];
-      document.getElementById('recommendation-form').reset();
       selectedBranchesOrder = ['CSE', 'AIDS', 'IT'];
       dsySelectedBranchesOrder = ['CSE', 'AIDS', 'IT'];
       persistSelectedBranches();
@@ -1906,6 +2061,24 @@
       renderPriorityList();
       renderDsyBranchBank();
       renderDsyPriorityList();
+      ['score-error', 'branch-error', 'dsy-score-error', 'dsy-branch-error'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      });
+    }
+
+    function resetFormState() {
+      setTimeout(() => {
+        _resetFormSelections();
+        handleScoreTypeChange();
+        handleDsyMetricChange();
+      }, 0);
+    }
+
+    function resetFlowToStart() {
+      const formEl = document.getElementById('recommendation-form');
+      if (formEl) formEl.reset();
+      _resetFormSelections();
       backToEditForm();
     }
 
@@ -1924,6 +2097,8 @@
             category: currentProfile.category,
             preferred_engineering_branches: currentProfile.preferredBranches,
             preferred_districts: currentProfile.preferredDistricts,
+            preferred_region: currentProfile.university || 'any',
+            university: currentProfile.university || 'any',
             quota: currentProfile.quota,
             cap_round: currentProfile.capRound,
             admission_year: currentProfile.admissionYear,
@@ -1948,6 +2123,12 @@
                 const r = item.record || {};
                 const pIdx = currentProfile.preferredBranches.indexOf(item.branch_code || r.branch_code);
                 const isWithin = item.match_label === 'within the past cutoff range';
+                const parsedClosing = item.cutoff_value_raw !== undefined && item.cutoff_value_raw !== null
+                  ? parseFloat(item.cutoff_value_raw)
+                  : (item.closing_rank || r.closing_rank || r.rank || parseFloat(String(item.cutoff_value || '').replace(/[#%,\s]/g, '')));
+                const fallbackProb = (item.match_type !== 'metric_mismatch' && typeof item.admission_probability !== 'number' && !isNaN(parsedClosing))
+                  ? computeClientProbability(currentProfile.score, parsedClosing, currentProfile.metricType === 'rank' ? 'rank' : 'percentile')
+                  : null;
                 return {
                   record: {
                     id: r.id || item.college_code,
@@ -1958,6 +2139,7 @@
                     city: item.district || r.city || '',
                     district: item.district || r.district || '',
                     state: r.state || 'Maharashtra',
+                    university: r.university || r.university_name || '',
                     program: 'B.Tech (Lateral Entry)',
                     branchCode: item.branch_code || r.branch_code,
                     branchName: item.engineering_branch || r.branch_name,
@@ -1984,9 +2166,9 @@
                   badgeClass: isWithin ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30' : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30',
                   badgeIcon: isWithin ? 'check_circle' : 'trending_up',
                   priorityRank: pIdx >= 0 ? pIdx + 1 : 99,
-                  matchPercentage: typeof item.match_percentage === 'number' ? item.match_percentage : null,
-                  admissionProbability: typeof item.admission_probability === 'number' ? item.admission_probability : null,
-                  probabilityTier: item.probability_tier || null,
+                  matchPercentage: typeof item.match_percentage === 'number' ? item.match_percentage : (fallbackProb ? fallbackProb.matchPercentage : null),
+                  admissionProbability: typeof item.admission_probability === 'number' ? item.admission_probability : (fallbackProb ? fallbackProb.admissionProbability : null),
+                  probabilityTier: item.probability_tier || (fallbackProb ? fallbackProb.probabilityTier : null),
                   explanation: item.explanation,
                   cutoffValueDisplay: item.cutoff_value,
                   cutoffTypeDisplay: item.cutoff_type,
@@ -2043,7 +2225,7 @@
           document.getElementById('dsy-data-needed-state').classList.add('hidden');
           const sortByEl = document.getElementById('sort-by');
           if (sortByEl) {
-            sortByEl.value = (currentProfile && currentProfile.metricType === 'marks') ? 'cutoff_desc' : 'rank_asc';
+            sortByEl.value = 'probability';
           }
           applyFiltersAndSort();
         }
@@ -2065,6 +2247,13 @@
           category: currentProfile.category,
           preferred_course: currentProfile.preferredCourse,
           preferred_branches: currentProfile.preferredBranches,
+          preferred_cities: currentProfile.preferredCities,
+          preferred_districts: currentProfile.preferredCities,
+          preferred_region: currentProfile.preferredRegion || 'any',
+          preferred_state: currentProfile.preferredState || 'Maharashtra',
+          budget_max: currentProfile.budgetMax || '',
+          hostel_preference: currentProfile.hostelPreference || 'any',
+          include_cap_kb: currentProfile.exam === 'MHT-CET',
           sort_by: document.getElementById('sort-by')?.value || 'probability'
         };
         const resp = await fetch('/api/recommendations', {
@@ -2085,8 +2274,11 @@
                   collegeName: r.college_name,
                   shortName: r.short_name || r.college_name,
                   campusType: r.campus_type,
-                  city: r.city,
+                  city: r.district || r.city,
+                  district: r.district || r.city,
+                  region: r.region || '',
                   state: r.state,
+                  university: r.university || '',
                   program: r.program,
                   branchCode: r.branch_code,
                   branchName: r.branch_name,
@@ -2116,9 +2308,12 @@
                 explanation: item.explanation,
                 diffValue: typeof r.closing_value === 'number' ? (parseFloat(currentProfile.score) - r.closing_value) : null,
                 scoreConfidence: 'high',
-                cityMatch: currentProfile.preferredCities.length === 0 || currentProfile.preferredCities.includes(r.city)
+                cityMatch: currentProfile.preferredCities.length === 0 || currentProfile.preferredCities.includes('All') || currentProfile.preferredCities.includes(r.district || r.city)
               };
             });
+            serverLoaded = true;
+          } else if (sData.status === 'success') {
+            rawRecommendations = [];
             serverLoaded = true;
           }
         }
@@ -2503,12 +2698,12 @@
                 <div class="flex flex-row lg:flex-col items-end justify-between lg:justify-start gap-2 lg:gap-1.5">
                   <div class="text-left lg:text-right">
                     <span class="text-[10px] uppercase font-bold text-on-surface-variant block tracking-wider">Annual Tuition</span>
-                    <span class="text-sm sm:text-base font-extrabold text-primary">₹${(r.annualFeesINR || 0).toLocaleString('en-IN')}</span>
+                    <span class="text-sm sm:text-base font-extrabold text-primary">${(typeof r.annualFeesINR === 'number' && r.annualFeesINR > 0) ? ('₹' + r.annualFeesINR.toLocaleString('en-IN')) : 'FRA / Campus Site'}</span>
                   </div>
                   <div class="text-left lg:text-right">
                     <span class="text-[10px] uppercase font-bold text-on-surface-variant block tracking-wider">Hostel Status</span>
-                    <span class="text-xs font-bold ${r.hostelAvailable ? 'text-emerald-600 dark:text-emerald-400' : 'text-on-surface-variant'}">
-                      ${r.hostelAvailable ? '✓ On-Campus Hostel' : 'No On-Campus Hostel'}
+                    <span class="text-xs font-bold ${r.hostelAvailable === true ? 'text-emerald-600 dark:text-emerald-400' : 'text-on-surface-variant'}">
+                      ${r.hostelAvailable === true ? '✓ On-Campus Hostel' : (r.hostelAvailable === false ? 'Day Scholar / Off-Campus' : 'Check Campus Desk')}
                     </span>
                   </div>
                 </div>
@@ -2795,7 +2990,7 @@
                   <span class="material-symbols-outlined text-sm text-secondary">smart_toy</span>
                   <span>Ask AI About Cutoffs</span>
                 </a>
-                <button type="button" onclick="toggleBookmarkProgram(this, '${r.collegeCode}', '${r.branchCode}', '${(r.collegeName || '').replace(/'/g, "\\'")}', '${r.branchCode}')" class="px-3.5 py-1.5 rounded-xl ${isSaved ? 'bg-emerald-600 text-white' : 'bg-secondary text-white'} font-bold hover:opacity-90 shadow-xs transition-all inline-flex items-center gap-1.5 cursor-pointer">
+                <button type="button" onclick="toggleBookmarkProgram(this)" data-college-code="${escHtml(r.collegeCode)}" data-branch-code="${escHtml(r.branchCode)}" data-college-name="${escHtml(r.collegeName || '')}" class="px-3.5 py-1.5 rounded-xl ${isSaved ? 'bg-emerald-600 text-white' : 'bg-secondary text-white'} font-bold hover:opacity-90 shadow-xs transition-all inline-flex items-center gap-1.5 cursor-pointer">
                   <span class="material-symbols-outlined text-sm">${isSaved ? 'bookmark_added' : 'bookmark_add'}</span>
                   <span>${isSaved ? 'Saved &check;' : 'Save Program'}</span>
                 </button>
@@ -2807,7 +3002,12 @@
       }).join('');
     }
 
-    function toggleBookmarkProgram(btn, collegeCode, branchCode, collegeName, branchName) {
+    function toggleBookmarkProgram(btn, collegeCodeArg, branchCodeArg, collegeNameArg, branchNameArg) {
+      const ds = (btn && btn.dataset) || {};
+      const collegeCode = collegeCodeArg ?? ds.collegeCode ?? '';
+      const branchCode = branchCodeArg ?? ds.branchCode ?? '';
+      const collegeName = collegeNameArg ?? ds.collegeName ?? '';
+      const branchName = branchNameArg ?? ds.branchName ?? branchCode;
       const key = 'collegehub_saved_programs';
       let saved = [];
       try {
@@ -2840,7 +3040,9 @@
         toast.className = 'fixed bottom-6 right-6 z-50 transform translate-y-8 opacity-0 transition-all duration-300 pointer-events-none flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-primary text-white text-xs font-bold shadow-xl border border-primary-container';
         document.body.appendChild(toast);
       }
-      toast.innerHTML = `<span class="material-symbols-outlined text-base text-secondary-container">check_circle</span> <span>${msg}</span>`;
+      toast.innerHTML = `<span class="material-symbols-outlined text-base text-secondary-container">check_circle</span> <span class="ch-toast-text"></span>`;
+      const textEl = toast.querySelector('.ch-toast-text');
+      if (textEl) textEl.textContent = String(msg || '');
       toast.classList.remove('translate-y-8', 'opacity-0', 'pointer-events-none');
       toast.classList.add('translate-y-0', 'opacity-100');
       setTimeout(() => {

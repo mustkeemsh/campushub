@@ -7,6 +7,7 @@ import hashlib
 import base64
 import random
 import tempfile
+import threading
 import urllib.request
 import urllib.error
 from datetime import datetime
@@ -22,6 +23,13 @@ auth_bp = Blueprint('auth_bp', __name__)
 USER_PROFILES_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'data', 'user_profiles.json')
 _TMP_PROFILES_FILE = os.path.join(tempfile.gettempdir(), 'collegehub_user_profiles.json')
 _RUNTIME_PROFILES = {}
+_PROFILE_LOCK = threading.Lock()
+
+
+def _stable_hash_num(value):
+    """Deterministic 4-digit applicant suffix consistent across restarts and serverless workers."""
+    digest = hashlib.md5(str(value or '').strip().lower().encode('utf-8')).hexdigest()[:8]
+    return int(digest, 16) % 9000 + 1000
 
 
 def _json_dict():
@@ -91,24 +99,25 @@ def save_user_profile(email, profile_data):
     if not email:
         return {}
     email_key = str(email).strip().lower()
-    profiles = load_user_profiles()
-    existing = dict(profiles.get(email_key, {}))
-    existing.update(profile_data)
-    existing['email'] = email_key
-    existing['updated_at'] = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-    profiles[email_key] = existing
-    try:
-        os.makedirs(os.path.dirname(USER_PROFILES_FILE), exist_ok=True)
-        with open(USER_PROFILES_FILE, 'w', encoding='utf-8') as f:
-            json.dump(profiles, f, indent=2)
-    except Exception as e:
-        _RUNTIME_PROFILES[email_key] = existing
+    with _PROFILE_LOCK:
+        profiles = load_user_profiles()
+        existing = dict(profiles.get(email_key, {}))
+        existing.update(profile_data)
+        existing['email'] = email_key
+        existing['updated_at'] = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+        profiles[email_key] = existing
         try:
-            with open(_TMP_PROFILES_FILE, 'w', encoding='utf-8') as f:
+            os.makedirs(os.path.dirname(USER_PROFILES_FILE), exist_ok=True)
+            with open(USER_PROFILES_FILE, 'w', encoding='utf-8') as f:
                 json.dump(profiles, f, indent=2)
-        except Exception:
-            print(f"[USER PROFILES] Error saving {USER_PROFILES_FILE}: {e}")
-    return existing
+        except Exception as e:
+            _RUNTIME_PROFILES[email_key] = existing
+            try:
+                with open(_TMP_PROFILES_FILE, 'w', encoding='utf-8') as f:
+                    json.dump(profiles, f, indent=2)
+            except Exception:
+                print(f"[USER PROFILES] Error saving {USER_PROFILES_FILE}: {e}")
+        return existing
 
 
 def get_user_profile(email):
@@ -175,7 +184,7 @@ def sync_supabase_session():
         full_name = derive_name_from_email(email)
 
     initials = compute_initials(full_name)
-    hash_num = abs(hash(email.lower())) % 9000 + 1000
+    hash_num = _stable_hash_num(email)
     applicant_id = f"#CH-2025-{hash_num}"
     now_str = datetime.utcnow().strftime("%b %d, %Y %I:%M %p")
 
@@ -253,8 +262,8 @@ def _sync_supabase_user_password(email, new_password):
             f"{sb_url}/auth/v1/admin/users?page=1&per_page=200",
             headers={'apikey': sb_secret, 'Authorization': f'Bearer {sb_secret}'}
         )
-        res = urllib.request.urlopen(req, timeout=6)
-        data = json.loads(res.read().decode('utf-8'))
+        with urllib.request.urlopen(req, timeout=6) as res:
+            data = json.loads(res.read().decode('utf-8'))
         users = data.get('users') or []
         target = next((u for u in users if (u.get('email') or '').strip().lower() == email), None)
         if not target or not target.get('id'):
@@ -269,7 +278,8 @@ def _sync_supabase_user_password(email, new_password):
             },
             method='PUT'
         )
-        urllib.request.urlopen(upd_req, timeout=6)
+        with urllib.request.urlopen(upd_req, timeout=6):
+            pass
         return True
     except Exception as e:
         print(f"[SUPABASE ADMIN SYNC NOTICE] Could not update Supabase password for {email}: {e}")
@@ -294,7 +304,7 @@ def create_google_user_session(email, full_name=None, picture=None, google_id=No
     email = (email or '').strip().lower()
     full_name = full_name or derive_name_from_email(email)
     initials = compute_initials(full_name)
-    hash_num = abs(hash(email.lower())) % 9000 + 1000
+    hash_num = _stable_hash_num(email)
     applicant_id = f"#CH-2025-{hash_num}"
     now_str = datetime.utcnow().strftime("%b %d, %Y %I:%M %p")
 
@@ -406,8 +416,8 @@ def login():
     display_name = full_name_input or derive_name_from_email(identifier)
     initials = compute_initials(display_name)
     
-    # Deterministic or clean applicant ID
-    hash_num = abs(hash(identifier.lower())) % 9000 + 1000
+    # Deterministic applicant ID
+    hash_num = _stable_hash_num(identifier)
     applicant_id = f"#CH-2025-{hash_num}"
     now_str = datetime.utcnow().strftime("%b %d, %Y %I:%M %p")
 
@@ -479,7 +489,7 @@ def register():
         }), 400
 
     initials = compute_initials(full_name)
-    hash_num = abs(hash(email.lower())) % 9000 + 1000
+    hash_num = _stable_hash_num(email)
     applicant_id = f"#CH-2025-{hash_num}"
     now_str = datetime.utcnow().strftime("%b %d, %Y %I:%M %p")
 
@@ -582,7 +592,7 @@ def get_user_profile_endpoint():
     domicile = saved.get('domicile') or (user or {}).get('domicile') or 'Maharashtra, India (Home State Quota)'
     address = saved.get('address') or (user or {}).get('address') or ''
     role = (user or {}).get('role') or saved.get('role') or 'student'
-    applicant_id = (user or {}).get('applicant_id') or saved.get('applicant_id') or (f"#CH-2025-{abs(hash(email)) % 9000 + 1000}" if email else '#CH-2025-0001')
+    applicant_id = (user or {}).get('applicant_id') or saved.get('applicant_id') or (f"#CH-2025-{_stable_hash_num(email)}" if email else '#CH-2025-0001')
     initials = compute_initials(name)
 
     profile_data = {

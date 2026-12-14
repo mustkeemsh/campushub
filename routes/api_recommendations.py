@@ -27,6 +27,223 @@ def _safe_float(val, default=None):
         return default
 
 
+def _parse_cutoff_number(val):
+    """Parse rank/mark values that may contain formatting like '#1307', '1,307', or '88.50%'."""
+    if isinstance(val, (int, float)):
+        return float(val) if math.isfinite(val) else None
+    if val is None:
+        return None
+    cleaned = re.sub(r'[#%,\s]', '', str(val))
+    return _safe_float(cleaned)
+
+
+def _normalize_list_arg(val):
+    if not val:
+        return []
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if x is not None and str(x).strip()]
+    return [str(x).strip() for x in str(val).split(',') if x.strip()]
+
+
+_DISTRICT_ALIASES = {
+    'mumbai': {'mumbai', 'mumbai city', 'mumbai suburban'},
+    'mumbai city': {'mumbai', 'mumbai city'},
+    'mumbai suburban': {'mumbai', 'mumbai suburban'},
+    'mumbai sub.': {'mumbai', 'mumbai suburban'},
+    'chhatrapati sambhajinagar': {'chhatrapati sambhajinagar', 'aurangabad', 'sambhajinagar'},
+    'sambhajinagar': {'chhatrapati sambhajinagar', 'aurangabad', 'sambhajinagar'},
+    'aurangabad': {'chhatrapati sambhajinagar', 'aurangabad', 'sambhajinagar'},
+    'ahilyanagar': {'ahilyanagar', 'ahmednagar'},
+    'ahmednagar': {'ahilyanagar', 'ahmednagar'},
+    'dharashiv': {'dharashiv', 'osmanabad'},
+    'osmanabad': {'dharashiv', 'osmanabad'},
+}
+
+_REGION_MAP = {
+    'sppu': ({'pune', 'sppu', 'coep'}, {'pune'}, {'pune', 'nashik', 'ahilyanagar', 'ahmednagar', 'satara', 'sangli', 'kolhapur', 'solapur'}),
+    'pune': ({'pune', 'sppu', 'coep'}, {'pune'}, {'pune', 'satara', 'sangli', 'kolhapur', 'solapur'}),
+    'mu': ({'mumbai', 'vjti'}, {'mumbai', 'konkan'}, {'mumbai', 'mumbai city', 'mumbai suburban', 'thane', 'palghar', 'raigad', 'ratnagiri', 'sindhudurg'}),
+    'mumbai': ({'mumbai', 'vjti'}, {'mumbai', 'konkan'}, {'mumbai', 'mumbai city', 'mumbai suburban', 'thane', 'palghar', 'raigad', 'ratnagiri', 'sindhudurg'}),
+    'dbatu': ({'babasaheb ambedkar technological', 'dbatu', 'lonere'}, {'konkan', 'raigad'}, {'raigad', 'ratnagiri', 'sindhudurg', 'mumbai', 'thane', 'palghar'}),
+    'rtmnu': ({'nagpur', 'rtmnu'}, {'nagpur', 'vidarbha'}, {'nagpur', 'wardha', 'bhandara', 'gondia', 'chandrapur', 'gadchiroli'}),
+    'nagpur': ({'nagpur', 'rtmnu'}, {'nagpur', 'vidarbha'}, {'nagpur', 'wardha', 'bhandara', 'gondia', 'chandrapur', 'gadchiroli'}),
+    'bamu': ({'marathwada university', 'bamu', 'aurangabad'}, {'aurangabad', 'marathwada'}, {'chhatrapati sambhajinagar', 'aurangabad', 'sambhajinagar', 'beed', 'jalna', 'dharashiv', 'osmanabad'}),
+    'aurangabad': ({'marathwada university', 'bamu', 'aurangabad'}, {'aurangabad', 'marathwada'}, {'chhatrapati sambhajinagar', 'aurangabad', 'sambhajinagar', 'beed', 'jalna', 'dharashiv', 'osmanabad'}),
+    'suk': ({'shivaji', 'suk', 'kolhapur'}, {'kolhapur'}, {'kolhapur', 'sangli', 'satara'}),
+    'srtmun': ({'ramanand', 'srtmun', 'nanded'}, {'nanded', 'marathwada'}, {'nanded', 'latur', 'parbhani', 'hingoli'}),
+    'sgbau': ({'amravati', 'sgbau'}, {'amravati', 'vidarbha'}, {'amravati', 'akola', 'buldhana', 'washim', 'yavatmal'}),
+    'amravati': ({'amravati', 'sgbau'}, {'amravati', 'vidarbha'}, {'amravati', 'akola', 'buldhana', 'washim', 'yavatmal'}),
+    'kbcnmu': ({'north maharashtra', 'kbcnmu', 'jalgaon'}, {'nashik', 'north maharashtra'}, {'jalgaon', 'dhule', 'nandurbar', 'nashik', 'ahilyanagar', 'ahmednagar'}),
+    'nashik': ({'north maharashtra', 'kbcnmu', 'pune', 'sppu'}, {'nashik'}, {'nashik', 'ahilyanagar', 'ahmednagar', 'dhule', 'jalgaon', 'nandurbar'}),
+}
+
+
+def _matches_district_filter(rec, districts):
+    """Return True when record matches preferred districts/cities (empty or 'all' allows statewide)."""
+    norm = [d.strip().lower() for d in (districts or []) if d and d.strip()]
+    if not norm or any(d in ('all', 'all districts', 'all maharashtra districts', 'any') for d in norm):
+        return True
+    expanded = set()
+    for d in norm:
+        expanded.add(d)
+        expanded.update(_DISTRICT_ALIASES.get(d, ()))
+    rec_dist = str(rec.get('district') or '').strip().lower()
+    rec_city = str(rec.get('city') or '').strip().lower()
+    hay = f"{rec_dist} {rec_city}".strip()
+    if not hay:
+        return False
+    return (rec_dist in expanded) or (rec_city in expanded) or any(cand in hay for cand in expanded if cand)
+
+
+def _matches_region_filter(rec, region_val):
+    """Return True when record matches selected CAP region or Home University."""
+    key = (region_val or '').strip().lower()
+    if not key or key in ('any', 'all', 'state', 'statewide', 'all regions'):
+        return True
+    spec = _REGION_MAP.get(key)
+    univ_str = str(rec.get('university') or rec.get('university_name') or resolve_university(rec) or '').lower()
+    reg_str = str(rec.get('region') or '').lower()
+    dist_str = str(rec.get('district') or rec.get('city') or '').lower()
+    if not spec:
+        return (key in univ_str) or (key in reg_str) or (key in dist_str)
+    univ_kws, reg_kws, dist_kws = spec
+    if any(kw in univ_str for kw in univ_kws):
+        return True
+    if any(kw in reg_str for kw in reg_kws):
+        return True
+    if any(dk in dist_str for dk in dist_kws):
+        return True
+    return False
+
+
+_CAP_BRANCH_RULES = [
+    (r'bio[\s\-]*medical', 'BIOMED'),
+    (r'bio[\s\-]*tech', 'BIOTECH'),
+    (r'aeronautical|aerospace', 'AERO'),
+    (r'robotics|mechatronics|automation and robotics', 'ROBO'),
+    (r'artificial intelligence|data science|machine learning|\(ai\)|ai and', 'AIDS'),
+    (r'information technology', 'IT'),
+    (r'computer|cyber security|internet of things|\biot\b', 'CSE'),
+    (r'instrumentation', 'INST'),
+    (r'electronics|telecommunication|vlsi|\b5g\b', 'ENTC'),
+    (r'electrical', 'ELECT'),
+    (r'automobile', 'AUTO'),
+    (r'production', 'PROD'),
+    (r'mechanical|manufacturing', 'MECH'),
+    (r'civil|structural', 'CIVIL'),
+    (r'chemical|polymer|plastic|paint|oil|surface coating|dyestuff|paper and pulp|pharmaceutical', 'CHEM'),
+    (r'\bfood\b', 'FOOD'),
+    (r'textile|fibres|fashion', 'TEXT'),
+    (r'mining', 'MINING'),
+    (r'agricultural', 'AGRI'),
+    (r'safety', 'SAFETY'),
+    (r'metallurg', 'META'),
+    (r'printing', 'PRINT'),
+]
+
+
+def _map_cap_branch_code(course_name):
+    c = (course_name or '').lower()
+    for pat, code in _CAP_BRANCH_RULES:
+        if re.search(pat, c):
+            return code
+    return 'OTHER'
+
+
+def _load_fe_kb_cutoffs(category, preferred_branches=None):
+    """Build First-Year MHT-CET candidate records from verified 2025-26 CAP KB across Maharashtra districts."""
+    try:
+        from routes import local_advisor
+        kb = local_advisor._kb()
+        colleges = local_advisor._load()
+    except Exception:
+        return []
+    if not kb or not colleges:
+        return []
+
+    raw_cat = (category or 'OPEN').strip().upper()
+    kb_cat = {
+        'OBC-NCL': 'OBC',
+        'VJNT': 'VJ',
+        'NT-A': 'VJ',
+        'NT-B': 'NT1',
+        'NT-C': 'NT2',
+        'NT-D': 'NT3',
+        'GENERAL': 'OPEN',
+    }.get(raw_cat, raw_cat)
+    allowed_branches = set(preferred_branches) if preferred_branches else None
+    by_code = {str(c.get('code') or '').zfill(5): c for c in colleges}
+    records = []
+
+    for kb_code, courses in local_advisor._cache_courses_all():
+        col = by_code.get(kb_code)
+        if not col:
+            continue
+        clean_code = str(col.get('code') or kb_code).lstrip('0') or kb_code
+        univ_name = col.get('university') or resolve_university({"college_code": clean_code, "college_name": col.get('name', '')})
+        for choice_code, course_name in courses:
+            b_code = _map_cap_branch_code(course_name)
+            if allowed_branches and b_code not in allowed_branches:
+                continue
+            cells = local_advisor._course_cells(choice_code, kb_cat, 'G')
+            if not cells and kb_cat != 'OPEN':
+                cells = local_advisor._course_cells(choice_code, 'OPEN', 'G')
+                used_cat = 'OPEN'
+            else:
+                used_cat = raw_cat
+            pref = cells.get('SL') or cells.get('HH') or cells.get('OH') or next(iter(cells.values()), None)
+            if not pref:
+                continue
+            pool_key = next((k for k in ('SL', 'HH', 'OH', 'OO', 'HO') if k in cells), next(iter(cells)))
+            round_cutoffs = {}
+            for r_str, triplet in pref.items():
+                try:
+                    r_int = int(r_str)
+                except (ValueError, TypeError):
+                    continue
+                seat_c, rnk, pct = triplet
+                round_cutoffs[r_int] = {
+                    "cutoff_value": round(float(pct), 4),
+                    "rank": int(rnk) if rnk is not None else None,
+                    "seat_type": seat_c,
+                }
+            latest_rnd = max(round_cutoffs.keys()) if round_cutoffs else None
+            if not latest_rnd:
+                continue
+            primary = round_cutoffs.get(2) or round_cutoffs[latest_rnd]
+            records.append({
+                "id": f"cap25-{choice_code}-{used_cat.lower()}",
+                "college_code": clean_code,
+                "college_name": col.get("name"),
+                "short_name": col.get("name"),
+                "campus_type": col.get("status") or "Approved Maharashtra Institute",
+                "city": col.get("district") or "",
+                "district": col.get("district") or "",
+                "region": col.get("region") or "",
+                "state": "Maharashtra",
+                "university": univ_name,
+                "program": "B.Tech",
+                "branch_code": b_code,
+                "branch_name": course_name,
+                "exam": "MHT-CET",
+                "score_type": "percentile",
+                "category": used_cat,
+                "quota": pool_key,
+                "year": 2025,
+                "round": "CAP Rounds 1–4",
+                "closing_value": primary["cutoff_value"],
+                "closing_percentile": primary["cutoff_value"],
+                "closing_rank": primary["rank"],
+                "round_cutoffs": round_cutoffs,
+                "annual_fees_inr": None,
+                "hostel_available": None,
+                "source": "State Common Entrance Test Cell, Maharashtra - CAP 2025-26 Allotment Matrix",
+                "last_verified_date": "2025",
+                "status": "verified"
+            })
+    return records
+
+
 def _compute_probability_metrics(score, closing, score_mode="percentile"):
     """Compute (match_percentage, admission_probability, probability_tier) uniformly for FE and DSY."""
     if closing is None:
@@ -558,7 +775,8 @@ def compute_dsy_recommendations(data):
     score_raw = data.get('score') if data.get('score') is not None else data.get('rank')
     category = _clean_str(data.get('category'), 'OPEN').upper() or 'OPEN'
     preferred_branches = data.get('preferred_engineering_branches') or data.get('preferred_branches') or []
-    preferred_districts = data.get('preferred_districts') or data.get('districts') or []
+    preferred_districts = _normalize_list_arg(data.get('preferred_districts') or data.get('districts'))
+    preferred_region = _clean_str(data.get('preferred_region') or data.get('university') or data.get('home_university'), 'any')
     quota = _clean_str(data.get('quota'), 'SL').upper() or 'SL'
     cap_round = _clean_str(data.get('cap_round') or data.get('round'), 'CAP Round I') or 'CAP Round I'
     admission_year = _clean_str(data.get('admission_year') or data.get('year'), '2026-2027') or '2026-2027'
@@ -568,10 +786,6 @@ def compute_dsy_recommendations(data):
         preferred_branches = [str(preferred_branches).strip()] if preferred_branches else []
     else:
         preferred_branches = [str(b).strip() for b in preferred_branches if b is not None and str(b).strip()]
-    if not isinstance(preferred_districts, list):
-        preferred_districts = [str(preferred_districts).strip()] if preferred_districts else []
-    else:
-        preferred_districts = [str(d).strip() for d in preferred_districts if d is not None and str(d).strip()]
 
     # Validations
     if not diploma_branch:
@@ -740,21 +954,19 @@ def compute_dsy_recommendations(data):
             if not matches_r and "round iii" not in norm_c_rnd:
                 continue
 
-        if preferred_districts:
-            norm_districts = [d.strip().lower() for d in preferred_districts if d.strip().lower() not in ("all", "all districts", "all maharashtra districts")]
-            if norm_districts:
-                rec_dist = str(rec.get("district") or rec.get("city") or "").lower()
-                if not any(nd in rec_dist for nd in norm_districts):
-                    continue
+        if not _matches_district_filter(rec, preferred_districts):
+            continue
+        if not _matches_region_filter(rec, preferred_region):
+            continue
 
         rec_score_type = str(rec.get("score_type") or ("rank" if norm_metric_type == "rank" else "marks")).lower()
         closing_rank = rec.get("closing_rank") or rec.get("rank")
         closing_marks = rec.get("closing_marks") or rec.get("score") or (rec.get("cutoff_value") if rec_score_type in ("marks", "percentile") else None)
 
         if norm_metric_type == "rank":
-            closing_rank_num = _safe_float(closing_rank)
+            closing_rank_num = _parse_cutoff_number(closing_rank)
             if closing_rank_num is None and rec_score_type == "rank" and rec.get("cutoff_value") is not None:
-                closing_rank_num = _safe_float(rec.get("cutoff_value"))
+                closing_rank_num = _parse_cutoff_number(rec.get("cutoff_value"))
             closing_rank = int(round(closing_rank_num)) if closing_rank_num is not None else None
 
             if closing_rank is None:
@@ -795,12 +1007,12 @@ def compute_dsy_recommendations(data):
 
         else:
             # norm_metric_type == "marks"
-            closing_marks = _safe_float(closing_marks)
+            closing_marks = _parse_cutoff_number(closing_marks)
             if closing_marks is None:
                 raw_mark = rec.get("cutoff_value") if rec.get("cutoff_value") is not None else (
                     rec.get("score") if rec.get("score") is not None else rec.get("closing_value")
                 )
-                closing_marks = _safe_float(raw_mark)
+                closing_marks = _parse_cutoff_number(raw_mark)
 
             if closing_marks is None:
                 explanation = f"Metric Mismatch: Uploaded cutoff for {rec.get('college_name')} uses rank rather than marks. Direct Second Year comparisons require like-for-like metrics."
@@ -941,6 +1153,12 @@ def get_college_recommendations():
     category = _clean_str(data.get('category'), 'OPEN') or 'OPEN'
     preferred_course = _clean_str(data.get('preferred_course'), 'B.Tech') or 'B.Tech'
     preferred_branches = data.get('preferred_branches', [])
+    preferred_districts = _normalize_list_arg(data.get('preferred_districts') or data.get('preferred_cities') or data.get('districts'))
+    preferred_region = _clean_str(data.get('preferred_region') or data.get('home_university') or data.get('university'), 'any')
+    preferred_state = _clean_str(data.get('preferred_state'))
+    budget_max = _safe_float(data.get('budget_max'))
+    hostel_pref = _clean_str(data.get('hostel_preference'), 'any').lower()
+    include_cap_kb = bool(data.get('include_cap_kb'))
     sort_by = _clean_str(data.get('sort_by'), 'match_percentage') or 'match_percentage'
 
     if not isinstance(preferred_branches, list):
@@ -1004,6 +1222,8 @@ def get_college_recommendations():
                     "short_name": imp.get("college_name"),
                     "campus_type": imp.get("campus_type", "Approved Maharashtra Institute"),
                     "city": imp.get("city"),
+                    "district": imp.get("district") or imp.get("city"),
+                    "region": imp.get("region") or "",
                     "state": imp.get("state", "Maharashtra"),
                     "program": imp.get("program"),
                     "branch_code": imp.get("branch_code"),
@@ -1024,6 +1244,25 @@ def get_college_recommendations():
                 })
     except Exception as e:
         print(f"Error querying approved cutoffs: {e}")
+
+    # Enrich MHT-CET results with full Maharashtra CAP 2025-26 KB across all 33 districts & 6 regions
+    has_geo_filter = bool(preferred_districts) or (preferred_region.lower() not in ('', 'any', 'all'))
+    if norm_exam == 'mht cet' and preferred_course.lower() in ('b.tech', 'b.e.', '') and (include_cap_kb or has_geo_filter):
+        seen_cap = {
+            (
+                str(c.get('college_code') or '').strip().lstrip('0'),
+                str(c.get('branch_code') or '').strip().upper(),
+            )
+            for c in all_candidate_cutoffs
+        }
+        for kb_rec in _load_fe_kb_cutoffs(category, preferred_branches):
+            kb_key = (
+                str(kb_rec.get('college_code') or '').strip().lstrip('0'),
+                str(kb_rec.get('branch_code') or '').strip().upper(),
+            )
+            if kb_key not in seen_cap:
+                seen_cap.add(kb_key)
+                all_candidate_cutoffs.append(kb_rec)
 
     def generate_round_cutoffs(rec):
         existing = rec.get("round_cutoffs") or {}
@@ -1115,8 +1354,24 @@ def get_college_recommendations():
                 closing = rec["closing_value"]
             rec["closing_percentile"] = closing
 
-        # Rule 3: Branch filter
+        # Rule 3: Branch, State, Region, District & Lifestyle Filters
         if preferred_branches and rec['branch_code'] not in preferred_branches:
+            continue
+        if preferred_state and preferred_state.lower() not in ('all india', 'all', 'any'):
+            rec_state = str(rec.get('state') or 'Maharashtra').lower()
+            if preferred_state.lower() not in rec_state:
+                continue
+        if not _matches_district_filter(rec, preferred_districts):
+            continue
+        if not _matches_region_filter(rec, preferred_region):
+            continue
+        if budget_max and budget_max > 0:
+            fee_v = _safe_float(rec.get('annual_fees_inr'))
+            if fee_v is not None and fee_v > 0 and fee_v > budget_max:
+                continue
+        if hostel_pref == 'required' and rec.get('hostel_available') is False:
+            continue
+        if hostel_pref == 'day_scholar' and rec.get('hostel_available') is True:
             continue
 
         # Rule 4: Handle insufficient cutoff data explicitly

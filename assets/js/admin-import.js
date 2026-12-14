@@ -497,6 +497,32 @@
       });
   }
 
+  function esc(val) {
+    return String(val == null ? '' : val).replace(/[&<>"']/g, function(m) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[m];
+    });
+  }
+
+  async function parseJsonSafe(res) {
+    if (res.status === 401) {
+      window.location.href = '/admin-login';
+      throw new Error('Administrator session expired. Redirecting to login.');
+    }
+    const text = await res.text();
+    let data = {};
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch (_) {
+        throw new Error(`Unexpected response (HTTP ${res.status})`);
+      }
+    }
+    if (!res.ok || data.status === 'error') {
+      throw new Error(data.message || `Request failed (HTTP ${res.status})`);
+    }
+    return data;
+  }
+
   // -------------------------------------------------------------------------
   // 6. Approval Queue Workflow
   // -------------------------------------------------------------------------
@@ -511,8 +537,8 @@
       </div>
     `;
 
-    fetch('/api/admin/import/batches')
-      .then(res => res.json())
+    fetch('/api/admin/import/batches', { cache: 'no-store' })
+      .then(parseJsonSafe)
       .then(res => {
         if (!res.data || res.data.length === 0) {
           listContainer.innerHTML = `
@@ -534,7 +560,7 @@
       .catch(err => {
         listContainer.innerHTML = `
           <div class="p-6 text-center text-error bg-error-container/20 rounded-2xl border border-error/30 text-xs font-semibold">
-            Failed to load import batches: ${err.message}
+            Failed to load import batches: ${esc(err.message)}
           </div>
         `;
       });
@@ -638,9 +664,10 @@
     fetch(`/api/admin/import/batches/${batchId}/approve`, {
       method: 'POST'
     })
-      .then(res => res.json())
+      .then(parseJsonSafe)
       .then(res => {
-        showToast('Batch Approved', `${res.data.approved_count} records published to active student recommendations matrix.`);
+        const count = (res.data && res.data.approved_count) || 0;
+        showToast('Batch Approved', `${count} records published to active student recommendations matrix.`);
         loadImportBatches();
       })
       .catch(err => {
@@ -656,8 +683,8 @@
     fetch(`/api/admin/import/batches/${batchId}/reject`, {
       method: 'POST'
     })
-      .then(res => res.json())
-      .then(res => {
+      .then(parseJsonSafe)
+      .then(() => {
         showToast('Batch Rejected', 'Batch status set to rejected.');
         loadImportBatches();
       })
@@ -678,14 +705,14 @@
       tbody.innerHTML = `<tr><td colspan="7" class="text-center py-8 text-xs text-on-surface-variant animate-pulse">Loading batch records...</td></tr>`;
     }
 
-    fetch(`/api/admin/import/batches/${batchId}`)
-      .then(res => res.json())
+    fetch(`/api/admin/import/batches/${batchId}`, { cache: 'no-store' })
+      .then(parseJsonSafe)
       .then(res => {
-        const batch = res.data.batch;
-        const records = res.data.records || [];
+        const batch = (res.data && res.data.batch) || {};
+        const records = (res.data && res.data.records) || [];
 
         if (titleEl) {
-          titleEl.textContent = `${batch.batch_name} (${records.length} records)`;
+          titleEl.textContent = `${batch.batch_name || 'Import Batch'} (${records.length} records)`;
         }
 
         if (tbody) {

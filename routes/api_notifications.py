@@ -353,7 +353,7 @@ def cron_send_reminders():
         }), 401
 
     data = _json_dict()
-    force = bool(data.get('force', False))
+    force = bool(data.get('force', False)) or request.args.get('force', '').lower() in ('1', 'true', 'yes')
     summary = dispatch_due_date_reminders(base_url=_resolve_base_url(), force=force)
     return jsonify({
         "status": "success",
@@ -498,7 +498,7 @@ def admin_publish_update():
 def admin_send_reminders():
     """Manually trigger due-date reminder emails for upcoming important dates."""
     data = _json_dict()
-    force = bool(data.get('force', False))
+    force = bool(data.get('force', False)) or request.args.get('force', '').lower() in ('1', 'true', 'yes')
     summary = dispatch_due_date_reminders(base_url=_resolve_base_url(), force=force)
     return jsonify({
         "status": "success",

@@ -664,7 +664,7 @@ def _predict(query, user_pct):
                 continue
             hi = max(v[2] for v in pref.values())
             lo = min(v[2] for v in pref.values())
-            item = (hi, col['name'], nm, col['district'])
+            item = (hi, col['name'], nm, col['district'], col)
             if user_pct >= hi:
                 likely.append(item)
             elif user_pct >= lo:
@@ -674,9 +674,22 @@ def _predict(query, user_pct):
     if not (likely or possible or reach):
         return {"kind": "predictor", "text": f"I couldn't find {_CATEGORY_LABEL[cat]}-category seats near {user_pct:g} percentile with those filters. Try a different branch or place."}
 
+    picked_cols = []
+    seen_codes = set()
+
     def fmt(items, n, label):
         items = sorted(items, key=lambda x: -x[0])[:n]
-        return [f"- {c} | {b} ({d}): cutoff {hi:.2f}" for hi, c, b, d in items] if items else []
+        for _, _, _, _, cobj in items:
+            cc = str(cobj.get("code") or "")
+            if cc and cc not in seen_codes and len(picked_cols) < 8:
+                seen_codes.add(cc)
+                picked_cols.append({
+                    "name": cobj["name"],
+                    "code": cc,
+                    "district": cobj.get("district") or "",
+                    "intake": cobj.get("intake") or 0,
+                })
+        return [f"- {c} | {b} ({d}): cutoff {hi:.2f}" for hi, c, b, d, _ in items] if items else []
 
     where = ', '.join(x.title() for x in (districts or regions)) or 'Maharashtra'
     out = [f"**Options for {user_pct:g} percentile, {_CATEGORY_LABEL[cat]} category, {where}** (CAP 2025-26 State Level cutoffs):"]
@@ -687,8 +700,11 @@ def _predict(query, user_pct):
         if lines:
             out.append(f"{title}:")
             out += lines
-    out.append("\nThis uses last year's cutoffs and State Level seats; Home University seats and this year's merit can differ. Tell me a branch or district to narrow it down.")
-    return {"kind": "predictor", "text": "\n".join(out)}
+    out.append("\nSelect a college below to view its Info, 1st Year Cutoff, and DSY Cutoff tabs, or tell me a branch/district to narrow it down.")
+    res = {"kind": "predictor", "text": "\n".join(out)}
+    if picked_cols:
+        res["college_choices"] = picked_cols
+    return res
 
 
 def _cache_courses_all():
@@ -933,31 +949,54 @@ def build_college_panel(col, query=""):
     }
 
 
-def college_widgets_for_query(query):
-    """Return interactive college panels/choices for a chatbot query even when AI mode handles text."""
+def _history_college_followup(query, history):
+    """Resolve the last discussed college from chat history when a follow-up omits the college name."""
+    if not history or not isinstance(history, list):
+        return []
+    q = (query or '').lower()
+    is_followup = bool(
+        _INTENT_CUTOFF.search(q)
+        or _branch_terms(query)
+        or _category_gender(query)[0]
+        or re.search(r'\b(dsy|direct second year|diploma|branches|branch list|courses|streams|fees?|hostel|placements?|package|salary|website|contact|details|info)\b', q)
+    )
+    if not is_followup:
+        return []
     colleges = _load()
     if not colleges:
-        return {}
-    found, _ = _find_colleges(query)
-    if not found:
-        return {}
-    if len(found) > 3:
-        pool = sorted(found, key=lambda c: -(c.get("intake") or 0))[:8]
-        return {
-            "college_choices": [
-                {
-                    "name": c["name"],
-                    "code": str(c.get("code") or ""),
-                    "district": c.get("district") or "",
-                    "intake": c.get("intake") or 0,
-                }
-                for c in pool
-            ]
-        }
-    return {"college_panels": [build_college_panel(c, query) for c in found]}
+        return []
+    by_code = {str(c.get("code") or "").strip().lstrip("0"): c for c in colleges}
+    for turn in reversed(history[-8:]):
+        if not isinstance(turn, dict):
+            continue
+        content = str(turn.get("content") or "").strip()
+        if not content:
+            continue
+        m_code = re.search(r'\bcode\s+(\d{4,5})\b', content, re.I)
+        if m_code:
+            hit = by_code.get(m_code.group(1).lstrip("0"))
+            if hit:
+                return [hit]
+        prev_found, _ = _find_colleges(content)
+        if 1 <= len(prev_found) <= 3:
+            return [prev_found[0]]
+    return []
 
 
-def answer(query):
+def college_widgets_for_query(query, history=None):
+    """Return interactive college panels/choices for a chatbot query even when AI mode handles text."""
+    res = answer(query, history=history)
+    if not res:
+        return {}
+    out = {}
+    if res.get("college_panels"):
+        out["college_panels"] = res["college_panels"]
+    if res.get("college_choices"):
+        out["college_choices"] = res["college_choices"]
+    return out
+
+
+def answer(query, history=None):
     """Return {"text": str, "kind": str, ...} or None if this question isn't something we can answer locally."""
     colleges = _load()
     q = query.lower()
@@ -974,6 +1013,8 @@ def answer(query):
     found = []
     if colleges:
         found, _ = _find_colleges(query)
+        if not found and history and user_pct is None:
+            found = _history_college_followup(query, history)
 
     # 1) a specific college
     if found:
@@ -1051,10 +1092,23 @@ def answer(query):
             govt = sum(1 for c in pool if c['status'].lower().startswith(('government', 'university')))
             seats = sum(int(c['intake'] or 0) for c in pool)
             head = f"**{len(pool)} engineering {'college' if len(pool) == 1 else 'colleges'}** found for {where} ({govt} government/university, about {seats:,} total seats)."
-            body = "Largest by seat intake:\n" + _list_colleges(pool, 8)
+            body = "Largest by seat intake (select one below for Info, 1st Year & DSY Cutoffs):\n" + _list_colleges(pool, 8)
             tail = ("\n\nI don't hold official quality rankings, so this list is sorted by seats. "
                     "Tell me your percentile and category and I'll show which of these you can aim for.") if re.search(r'\b(top|best)\b', q) else ""
-            return {"kind": "district", "text": head + "\n" + body + tail}
+            top_choices = sorted(pool, key=lambda c: -(c.get("intake") or 0))[:8]
+            return {
+                "kind": "district",
+                "text": head + "\n" + body + tail,
+                "college_choices": [
+                    {
+                        "name": c["name"],
+                        "code": str(c.get("code") or ""),
+                        "district": c.get("district") or "",
+                        "intake": c.get("intake") or 0,
+                    }
+                    for c in top_choices
+                ],
+            }
 
         if re.search(r'how many .*(college|institute)|number of .*(college|institute)', q) and 'maharashtra' in q:
             by_region = {}

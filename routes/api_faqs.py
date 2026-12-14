@@ -224,11 +224,11 @@ def _increment_views_async(faq_id):
         db.increment_views(faq_id)
 
 
-def _faq_only_response(user_message, ai_unavailable=False, context_text=None, meta=None):
+def _faq_only_response(user_message, ai_unavailable=False, context_text=None, meta=None, history=None):
     """Original behaviour: answer from local CAP advisor, approved FAQs, or DB summary."""
     # 1. Key-free advisor first (instant in-memory CAP data & primer; zero FAQ scan needed on hit)
     try:
-        local = local_advisor.answer(user_message)
+        local = local_advisor.answer(user_message, history=history)
     except Exception as exc:
         print(f"[chatbot] local advisor error: {exc}")
         local = None
@@ -340,7 +340,7 @@ def chat_assistant():
 
     # Skip building expensive LLM context when no AI provider key is configured
     if not ai_enabled():
-        return _faq_only_response(user_message, ai_unavailable=True)
+        return _faq_only_response(user_message, ai_unavailable=True, history=data.get('history'))
 
     if local_advisor.is_greeting(user_message):
         context_text, meta = "", {"institutes": [], "faq_hits": 0, "faq_scored": []}
@@ -357,7 +357,7 @@ def chat_assistant():
         answer = generate_ai_answer(user_message, data.get('history'), context_text)
     except Exception as exc:
         print(f"[chatbot] AI call failed, using fallback: {exc}")
-        return _faq_only_response(user_message, ai_unavailable=True, context_text=context_text, meta=meta)
+        return _faq_only_response(user_message, ai_unavailable=True, context_text=context_text, meta=meta, history=data.get('history'))
 
     faq_scored = meta.get("faq_scored")
     if faq_scored is None:
@@ -377,7 +377,7 @@ def chat_assistant():
         "disclaimer": "AI-generated using CollegeHub data. Please verify important details on the official CET Cell / college website."
     }
     try:
-        widgets = local_advisor.college_widgets_for_query(user_message)
+        widgets = local_advisor.college_widgets_for_query(user_message, history=data.get('history'))
         if widgets.get("college_panels"):
             ai_payload["college_panels"] = widgets["college_panels"]
         if widgets.get("college_choices"):
