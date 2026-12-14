@@ -788,11 +788,11 @@
         </div>
 
         <!-- RIGHT SECTION: INTERACTIVE CHATBOT PANEL (approx 38% width -> 5 cols on lg) -->
-        <aside class="lg:col-span-5 w-full sticky top-24" id="chatbot-container">
-          <div class="bg-surface-container-lowest rounded-3xl shadow-md border border-surface-container-high overflow-hidden flex flex-col h-[740px]">
+        <aside class="lg:col-span-5 w-full lg:sticky lg:top-[5.5rem]" id="chatbot-container">
+          <div class="bg-surface-container-lowest rounded-3xl shadow-md border border-surface-container-high overflow-hidden flex flex-col h-[540px] lg:h-[calc(100vh-6.5rem)] lg:min-h-[420px] lg:max-h-[680px]">
             
             <!-- Chatbot Header -->
-            <div class="p-5 bg-surface-container-lowest flex items-center justify-between gap-3 border-b border-surface-container-high/60 z-10">
+            <div class="shrink-0 p-4 sm:p-5 bg-surface-container-lowest flex items-center justify-between gap-3 border-b border-surface-container-high/60 z-10">
               <div class="flex items-center gap-3">
                 <div class="relative">
                   <div class="w-11 h-11 rounded-2xl bg-secondary-container flex items-center justify-center text-secondary shadow-sm">
@@ -814,7 +814,7 @@
             </div>
 
             <!-- Quick Suggestion Starter Chips (Sticky under header) -->
-            <div class="px-4 py-2.5 bg-surface-container-low border-b border-surface-container-high/40 flex flex-col gap-1.5">
+            <div class="shrink-0 px-4 py-2.5 bg-surface-container-low border-b border-surface-container-high/40 flex flex-col gap-1.5">
               <span class="text-xs text-on-surface-variant flex items-center gap-1 font-semibold">
                 <span class="material-symbols-outlined text-xs text-secondary">bolt</span> Try asking:
               </span>
@@ -838,7 +838,7 @@
             </div>
 
             <!-- Message Thread Area -->
-            <div class="flex-1 p-5 overflow-y-auto space-y-4 bg-surface-bright" id="chat-messages">
+            <div class="flex-1 min-h-0 p-4 sm:p-5 overflow-y-auto space-y-4 bg-surface-bright" id="chat-messages">
               <!-- Bot Initial Greeting Message -->
               <div class="flex items-start gap-3 bot-message">
                 <div class="w-8 h-8 rounded-xl bg-secondary-container text-secondary flex items-center justify-center shrink-0 mt-0.5">
@@ -867,9 +867,9 @@
             </div>
 
             <!-- Chat Input Area -->
-            <div class="p-4 bg-surface-container-lowest border-t border-surface-container-high shadow-xs">
+            <div class="shrink-0 p-3.5 sm:p-4 bg-surface-container-lowest border-t border-surface-container-high shadow-xs">
               <form class="flex items-center gap-2" id="chat-form">
-                <input autocomplete="off" class="flex-1 px-4 py-3 rounded-xl bg-surface-container-low text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none focus:bg-surface-container transition-all" id="chat-user-input" placeholder="Ask about colleges, cutoffs, CAP rounds, fees..." type="text">
+                <input autocomplete="off" class="flex-1 min-w-0 px-4 py-2.5 sm:py-3 rounded-xl bg-surface-container-low border border-surface-container-high dark:border-slate-700 text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/70 focus:outline-none focus:ring-2 focus:ring-secondary/40 focus:bg-surface-container transition-all" id="chat-user-input" placeholder="Ask about colleges, cutoffs, CAP rounds, fees..." type="text">
                 <button class="w-11 h-11 rounded-xl bg-secondary text-on-secondary flex items-center justify-center hover:bg-secondary/90 transition-all shrink-0 shadow-xs" id="send-chat-btn" title="Send Message" type="submit">
                   <span class="material-symbols-outlined text-lg">send</span>
                 </button>
