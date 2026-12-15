@@ -1,5 +1,5 @@
 import os
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, session
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from config import Config
@@ -35,6 +35,22 @@ def create_app():
     app.register_blueprint(colleges_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(notifications_bp)
+
+    @app.before_request
+    def clear_mismatched_reminder_session():
+        if request.method != 'GET' or request.path.startswith('/api/') or request.path.startswith('/assets/'):
+            return
+        notif_email = (request.args.get('notif_email') or '').strip().lower()
+        notif_sig = (request.args.get('notif_sig') or '').strip()
+        if not notif_email or not notif_sig:
+            return
+        from routes.email_service import verify_reminder_email
+        if not verify_reminder_email(notif_email, notif_sig):
+            return
+        active_email = (session.get('user_email') or (session.get('user') or {}).get('email') or '').strip().lower()
+        if session.get('user_logged_in') and active_email != notif_email:
+            for key in ('user_logged_in', 'user', 'user_email', 'user_name', 'user_role'):
+                session.pop(key, None)
 
     @app.after_request
     def add_security_headers(response):

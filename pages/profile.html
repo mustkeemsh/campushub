@@ -7,7 +7,13 @@
   <style>.guest-gated main { display: none !important; }</style>
   <script>
     try {
-      if (localStorage.getItem('collegehub_logged_in') !== 'true') {
+      const qp = new URLSearchParams(window.location.search);
+      const notifEmail = (qp.get('notif_email') || '').trim().toLowerCase();
+      const notifSig = (qp.get('notif_sig') || '').trim();
+      const cached = JSON.parse(localStorage.getItem('collegehub_user') || 'null');
+      const cachedEmail = (cached && cached.email || '').trim().toLowerCase();
+      const isReminderMismatch = Boolean(notifEmail && notifSig && cachedEmail !== notifEmail);
+      if (localStorage.getItem('collegehub_logged_in') !== 'true' || isReminderMismatch) {
         document.documentElement.classList.add('guest-gated');
       }
     } catch (_) {

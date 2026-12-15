@@ -10,9 +10,18 @@ from routes.email_service import (
     build_update_notification_email,
     build_deadline_reminder_email,
     build_test_notification_email,
+    build_reminder_portal_url,
 )
 
 notifications_bp = Blueprint('notifications_bp', __name__)
+
+
+@notifications_bp.after_request
+def _no_store_notification_responses(response):
+    """Prevent shared/CDN caching of per-user notification preferences or unsubscribe pages."""
+    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    response.headers['Pragma'] = 'no-cache'
+    return response
 
 
 def _json_dict():
@@ -209,7 +218,8 @@ def save_preferences():
             "message": "Please provide a valid email address to enable email notifications."
         }), 400
 
-    session_name = (session.get('user') or {}).get('name', '')
+    session_email = (session.get('user_email') or (session.get('user') or {}).get('email') or '').strip().lower()
+    session_name = (session.get('user') or {}).get('name', '') if session_email == email else ''
     if session_name and not data.get('full_name'):
         data['full_name'] = session_name
 
@@ -255,9 +265,11 @@ def send_test_notification():
             "message": "Please enter a valid email address before sending a test alert."
         }), 400
 
+    session_email = (session.get('user_email') or (session.get('user') or {}).get('email') or '').strip().lower()
+    session_name = (session.get('user') or {}).get('name', '') if session_email == email else ''
     prefs = db.upsert_notification_preferences(email, {
         **data,
-        "full_name": data.get('full_name') or (session.get('user') or {}).get('name') or ''
+        "full_name": data.get('full_name') or session_name or ''
     })
     dates = db.list_important_dates(active_only=True)
     subject, text_body, html_body = build_test_notification_email(
@@ -309,6 +321,7 @@ def unsubscribe_email():
             "counselor_reminders_enabled": False,
             "weekly_digest_enabled": False,
         })
+    manage_url = build_reminder_portal_url('', '/settings#notificationsAlerts', email)
     return render_template_string("""
         <!DOCTYPE html>
         <html lang="en">
@@ -328,11 +341,11 @@ def unsubscribe_email():
           <div class="card">
             <h1>Email Notifications Paused</h1>
             <p>{{ email_text }} will no longer receive update broadcasts or deadline reminder emails from CollegeHub.</p>
-            <a href="/settings#notificationsAlerts">Manage Preferences</a>
+            <a href="{{ manage_url }}">Manage Preferences</a>
           </div>
         </body>
         </html>
-    """, email_text=email or "Your email")
+    """, email_text=email or "Your email", manage_url=manage_url)
 
 
 @notifications_bp.route('/api/notifications/cron/send-reminders', methods=['GET', 'POST'])

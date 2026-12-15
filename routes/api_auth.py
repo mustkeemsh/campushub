@@ -16,9 +16,17 @@ from werkzeug.security import generate_password_hash
 from urllib.parse import urlencode, quote
 from database import db
 from config import Config
-from routes.email_service import send_email, build_verification_code_email, is_smtp_configured
+from routes.email_service import send_email, build_verification_code_email, is_smtp_configured, verify_reminder_email
 
 auth_bp = Blueprint('auth_bp', __name__)
+
+
+@auth_bp.after_request
+def _no_store_auth_responses(response):
+    """Prevent browser/CDN caches from serving another user's auth or profile payload."""
+    response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    response.headers['Pragma'] = 'no-cache'
+    return response
 
 USER_PROFILES_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'data', 'user_profiles.json')
 _TMP_PROFILES_FILE = os.path.join(tempfile.gettempdir(), 'collegehub_user_profiles.json')
@@ -387,8 +395,6 @@ def login():
         
         session['admin_logged_in'] = True
         session['admin_username'] = identifier
-        session['user'] = admin_user
-        session['user_logged_in'] = True
         session.permanent = remember_me
         
         return jsonify({
@@ -538,36 +544,35 @@ def register():
 @auth_bp.route('/api/auth/me', methods=['GET'])
 @auth_bp.route('/api/me', methods=['GET'])
 def get_current_user():
-    """Retrieve the current logged-in user session."""
+    """Retrieve the current logged-in student/parent user session."""
+    notif_email = (request.args.get('notif_email') or '').strip().lower()
+    notif_sig = (request.args.get('notif_sig') or '').strip()
+    verified_reminder_email = notif_email if (notif_email and notif_sig and verify_reminder_email(notif_email, notif_sig)) else None
+
     user = session.get('user')
-    if user:
+    active_email = (session.get('user_email') or (user or {}).get('email') or '').strip().lower()
+    if verified_reminder_email and session.get('user_logged_in') and active_email and active_email != verified_reminder_email:
+        for key in ('user_logged_in', 'user', 'user_email', 'user_name', 'user_role'):
+            session.pop(key, None)
+        user = None
+
+    if session.get('user_logged_in') and user:
         user = merge_saved_profile(user, user.get('email'))
         session['user'] = user
         return jsonify({
             "status": "success",
             "logged_in": True,
-            "user": user
-        }), 200
-    
-    if session.get('admin_logged_in'):
-        username = session.get('admin_username', 'admin')
-        return jsonify({
-            "status": "success",
-            "logged_in": True,
-            "user": {
-                "id": "admin-01",
-                "name": "Administrator",
-                "email": f"{username}@collegehub.in",
-                "role": "admin",
-                "applicant_id": "#CH-ADMIN-01",
-                "initials": "AD"
-            }
+            "user": user,
+            "admin_logged_in": bool(session.get('admin_logged_in')),
+            "reminder_email": verified_reminder_email
         }), 200
 
     return jsonify({
         "status": "success",
         "logged_in": False,
-        "user": None
+        "user": None,
+        "admin_logged_in": bool(session.get('admin_logged_in')),
+        "reminder_email": verified_reminder_email
     }), 200
 
 
@@ -752,6 +757,7 @@ def google_oauth_login():
     if role not in ('student', 'parent'):
         role = 'student'
     session['oauth_role'] = role
+    login_hint = (request.args.get('login_hint') or '').strip()
 
     callback_url = request.host_url.rstrip('/') + '/api/auth/google/callback'
     client_id = getattr(Config, 'GOOGLE_CLIENT_ID', '').strip() or os.getenv('GOOGLE_CLIENT_ID', '').strip()
@@ -767,20 +773,25 @@ def google_oauth_login():
             'prompt': 'select_account',
             'state': role
         }
+        if login_hint:
+            params['login_hint'] = login_hint
         return redirect(f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}")
 
     # 2. Live Supabase Google OAuth provider (if Supabase is connected)
     if db.use_live_supabase and getattr(db, 'supabase_client', None):
         try:
             auth_client = _create_stateless_supabase_client() or db.supabase_client
+            oauth_query = {
+                'access_type': 'offline',
+                'prompt': 'select_account'
+            }
+            if login_hint:
+                oauth_query['login_hint'] = login_hint
             res = auth_client.auth.sign_in_with_oauth({
                 'provider': 'google',
                 'options': {
                     'redirect_to': callback_url,
-                    'query_params': {
-                        'access_type': 'offline',
-                        'prompt': 'select_account'
-                    }
+                    'query_params': oauth_query
                 }
             })
             # Persist server-generated PKCE code_verifier in signed Flask session cookie

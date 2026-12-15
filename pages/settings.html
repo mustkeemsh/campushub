@@ -7,7 +7,13 @@
   <style>.guest-gated main { display: none !important; }</style>
   <script>
     try {
-      if (localStorage.getItem('collegehub_logged_in') !== 'true') {
+      const qp = new URLSearchParams(window.location.search);
+      const notifEmail = (qp.get('notif_email') || '').trim().toLowerCase();
+      const notifSig = (qp.get('notif_sig') || '').trim();
+      const cached = JSON.parse(localStorage.getItem('collegehub_user') || 'null');
+      const cachedEmail = (cached && cached.email || '').trim().toLowerCase();
+      const isReminderMismatch = Boolean(notifEmail && notifSig && cachedEmail !== notifEmail);
+      if (localStorage.getItem('collegehub_logged_in') !== 'true' || isReminderMismatch) {
         document.documentElement.classList.add('guest-gated');
       }
     } catch (_) {
@@ -1175,9 +1181,10 @@
       if (window.CollegeHubAuth && typeof window.CollegeHubAuth.logout === 'function') {
         window.CollegeHubAuth.logout();
       } else {
-        fetch('/api/auth/logout', { method: 'POST' }).finally(() => {
+        fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).finally(() => {
           localStorage.removeItem('collegehub_user');
           localStorage.removeItem('collegehub_logged_in');
+          localStorage.removeItem('collegehub-supabase-auth');
           window.location.href = '/login';
         });
       }
@@ -1255,7 +1262,8 @@
       const notifEl = document.getElementById('notifEmailInput');
       const profileEl = document.getElementById('inputEmail');
       const cached = (typeof CollegeHubAuth !== 'undefined' && CollegeHubAuth.getUser()) || {};
-      return ((notifEl && notifEl.value) || (profileEl && profileEl.value) || cached.email || '').trim();
+      const reminderEmail = (window.__collegehubReminderEmail || new URLSearchParams(window.location.search).get('notif_email') || '').trim();
+      return ((notifEl && notifEl.value) || reminderEmail || (profileEl && profileEl.value) || cached.email || '').trim();
     }
 
     async function loadNotificationPreferences() {
@@ -1298,9 +1306,10 @@
         return;
       }
       const cached = (typeof CollegeHubAuth !== 'undefined' && CollegeHubAuth.getUser()) || {};
+      const sameOwner = email.toLowerCase() === String(cached.email || '').trim().toLowerCase();
       const payload = {
         email: email,
-        full_name: document.getElementById('inputLegalName')?.value.trim() || cached.name || '',
+        full_name: sameOwner ? (document.getElementById('inputLegalName')?.value.trim() || cached.name || '') : '',
         email_updates_enabled: Boolean(document.getElementById('notifToggleUpdates')?.checked),
         deadline_reminders_enabled: Boolean(document.getElementById('notifToggleDeadlines')?.checked),
         counselor_reminders_enabled: Boolean(document.getElementById('notifToggleCounselor')?.checked),
@@ -1340,12 +1349,13 @@
       }
       try {
         const cached = (typeof CollegeHubAuth !== 'undefined' && CollegeHubAuth.getUser()) || {};
+        const sameOwner = email.toLowerCase() === String(cached.email || '').trim().toLowerCase();
         const resp = await fetch('/api/notifications/test-email', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             email: email,
-            full_name: document.getElementById('inputLegalName')?.value.trim() || cached.name || '',
+            full_name: sameOwner ? (document.getElementById('inputLegalName')?.value.trim() || cached.name || '') : '',
             email_updates_enabled: Boolean(document.getElementById('notifToggleUpdates')?.checked),
             deadline_reminders_enabled: Boolean(document.getElementById('notifToggleDeadlines')?.checked),
             counselor_reminders_enabled: Boolean(document.getElementById('notifToggleCounselor')?.checked),

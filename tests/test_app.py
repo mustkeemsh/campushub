@@ -1765,6 +1765,119 @@ class TestCollegeHub(unittest.TestCase):
         db.log_email_dispatch(target, "Reminder", "deadline_reminder", "date-cap::2026-12-01", status="sent", detail="ok")
         self.assertTrue(db.has_dispatch_log(target, "deadline_reminder", "date-cap::2026-12-01", require_sent=True))
 
+    def test_33_reminder_link_session_isolation_and_admin_separation(self):
+        """Admin login must not hijack student session, and email reminder links must clear mismatched users."""
+        from routes.email_service import (
+            build_deadline_reminder_email,
+            build_test_notification_email,
+            build_update_notification_email,
+            sign_reminder_email,
+        )
+
+        # 1. /index.html redirects to '/' (not '/api/index.py')
+        res_idx = self.client.get('/index.html', follow_redirects=False)
+        self.assertEqual(res_idx.status_code, 302)
+        self.assertTrue(res_idx.headers.get('Location', '').endswith('/'))
+
+        # 2. Admin login (/api/admin/login and /api/auth/login role=advisor) must NOT log student session into admin
+        self.client.post('/api/admin/login', json={
+            'username': Config.ADMIN_USERNAME,
+            'password': Config.ADMIN_PASSWORD,
+        })
+        me_after_admin = json.loads(self.client.get('/api/auth/me').data)
+        self.assertFalse(me_after_admin['logged_in'])
+        self.assertIsNone(me_after_admin['user'])
+        self.assertEqual(self.client.get('/api/user/profile').status_code, 401)
+        self.client.post('/api/admin/logout')
+
+        res_adv = self.client.post('/api/auth/login', json={
+            'identifier': Config.ADMIN_USERNAME,
+            'password': Config.ADMIN_PASSWORD,
+            'role': 'advisor',
+        })
+        self.assertEqual(res_adv.status_code, 200)
+        me_after_adv = json.loads(self.client.get('/api/auth/me').data)
+        self.assertFalse(me_after_adv['logged_in'])
+        self.assertIsNone(me_after_adv['user'])
+
+        # 3. Auth and notification responses include no-store Cache-Control header
+        res_me_hdr = self.client.get('/api/auth/me')
+        self.assertIn('no-store', res_me_hdr.headers.get('Cache-Control', ''))
+        res_notif_hdr = self.client.get('/api/notifications/updates')
+        self.assertIn('no-store', res_notif_hdr.headers.get('Cache-Control', ''))
+
+        # 4. Outgoing reminder/update/test emails carry signed notif_email + notif_sig hints
+        target_b = 'student.b@example.com'
+        sig_b = sign_reminder_email(target_b)
+        self.assertTrue(sig_b)
+
+        _, _, html_test = build_test_notification_email(
+            'Student B', target_b, {'reminder_days_before': 3}, [], base_url='https://example.test'
+        )
+        self.assertIn(f'notif_sig={sig_b}', html_test)
+        self.assertIn('/profile?', html_test)
+        self.assertIn('/settings?', html_test)
+
+        _, _, html_dead = build_deadline_reminder_email(
+            'Student B', target_b, 'CAP Lock', '2026-12-20', 2, 'cap_round', 'Lock choices', base_url='https://example.test'
+        )
+        self.assertIn(f'notif_sig={sig_b}', html_dead)
+
+        _, _, html_upd = build_update_notification_email(
+            'Student B', target_b, 'Cutoff Notice', 'cutoffs', 'Updated cutoffs', base_url='https://example.test'
+        )
+        self.assertIn(f'notif_sig={sig_b}', html_upd)
+
+        # 5. Browser logged in as User A opening User B's signed reminder clears User A (without touching admin_logged_in)
+        self.client.post('/api/auth/login', json={
+            'identifier': 'student.a@example.com',
+            'password': 'Password123!',
+            'role': 'student',
+            'full_name': 'Student A',
+        })
+        self.assertTrue(json.loads(self.client.get('/api/auth/me').data)['logged_in'])
+
+        with self.client.get(f'/profile?notif_email={target_b}&notif_sig=badforgedsig') as _:
+            pass
+        me_forged = json.loads(self.client.get('/api/auth/me').data)
+        self.assertTrue(me_forged['logged_in'])
+        self.assertEqual(me_forged['user']['email'], 'student.a@example.com')
+
+        # Valid signed reminder link for User B clears User A's student session while preserving admin session
+        with self.client.get(f'/profile?notif_email={target_b}&notif_sig={sig_b}') as _:
+            pass
+        me_cleared = json.loads(self.client.get('/api/auth/me').data)
+        self.assertFalse(me_cleared['logged_in'])
+        self.assertIsNone(me_cleared['user'])
+        self.assertTrue(me_cleared['admin_logged_in'])
+
+        # 6. Browser logged in as User B opening User B's reminder stays signed in as User B
+        self.client.post('/api/auth/login', json={
+            'identifier': target_b,
+            'password': 'Password123!',
+            'role': 'student',
+            'full_name': 'Student B',
+        })
+        with self.client.get(f'/profile?notif_email={target_b}&notif_sig={sig_b}') as _:
+            pass
+        me_b = json.loads(self.client.get('/api/auth/me').data)
+        self.assertTrue(me_b['logged_in'])
+        self.assertEqual(me_b['user']['email'], target_b)
+        self.assertEqual(me_b['reminder_email'], None)
+
+        me_b_with_sig = json.loads(self.client.get(f'/api/auth/me?notif_email={target_b}&notif_sig={sig_b}').data)
+        self.assertTrue(me_b_with_sig['logged_in'])
+        self.assertEqual(me_b_with_sig['reminder_email'], target_b)
+
+        # 7. Saving notification preferences for another email while signed in does NOT stamp logged-in user's name onto it
+        res_other_pref = self.client.post('/api/notifications/preferences', json={
+            'email': 'another.student@example.com',
+            'email_updates_enabled': True,
+        })
+        self.assertEqual(res_other_pref.status_code, 200)
+        other_pref = json.loads(res_other_pref.data)['preferences']
+        self.assertNotEqual(other_pref.get('full_name'), 'Student B')
+
 
 if __name__ == '__main__':
     unittest.main()

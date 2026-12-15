@@ -44,9 +44,9 @@ PAGES_DIR = os.path.join(BASE_DIR, 'pages')
 ASSETS_DIR = os.path.join(BASE_DIR, 'assets')
 
 
-@views_bp.route('/')
 @views_bp.route('/api/index')
 @views_bp.route('/api/index.py')
+@views_bp.route('/')
 def home():
     """Serve the public Home page."""
     _warm_chatbot_async()
@@ -55,7 +55,7 @@ def home():
 
 @views_bp.route('/index.html')
 def home_alias():
-    return redirect(url_for('views_bp.home'))
+    return redirect('/')
 
 
 @views_bp.route('/faqs')

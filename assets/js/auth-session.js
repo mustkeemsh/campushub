@@ -11,6 +11,43 @@ const CollegeHubAuth = (function () {
   const DISMISSED_KEY = 'collegehub_auth_dismissed';
 
   const DEFAULT_USER = null;
+  let activeReminderEmail = '';
+  let activeReminderNotice = '';
+
+  function escapeHtml(text) {
+    return String(text || '').replace(/[&<>"']/g, function (m) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m];
+    });
+  }
+
+  function clearSupabaseBrowserStorage() {
+    try {
+      if (window.CollegeHubSupabaseAuth && typeof window.CollegeHubSupabaseAuth.signOut === 'function') {
+        window.CollegeHubSupabaseAuth.signOut();
+      }
+      localStorage.removeItem('collegehub-supabase-auth');
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k === 'collegehub-supabase-auth' || /^sb-.*-auth-token/i.test(k))) {
+          toRemove.push(k);
+        }
+      }
+      toRemove.forEach((k) => localStorage.removeItem(k));
+    } catch (_) {}
+  }
+
+  function stripReminderParamsFromUrl() {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('notif_email') || url.searchParams.has('notif_sig')) {
+        url.searchParams.delete('notif_email');
+        url.searchParams.delete('notif_sig');
+        const cleaned = url.pathname + (url.searchParams.toString() ? '?' + url.searchParams.toString() : '') + url.hash;
+        window.history.replaceState({}, document.title, cleaned);
+      }
+    } catch (_) {}
+  }
 
   function getUser() {
     try {
@@ -45,7 +82,8 @@ const CollegeHubAuth = (function () {
   }
 
   function logout() {
-    fetch('/api/auth/logout', { method: 'POST' })
+    clearSupabaseBrowserStorage();
+    fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
       .finally(() => {
         setUser(null);
         sessionStorage.removeItem(DISMISSED_KEY);
@@ -114,6 +152,7 @@ const CollegeHubAuth = (function () {
       const data = await response.json();
 
       if (response.ok && data.status === 'success') {
+        clearSupabaseBrowserStorage();
         setUser(data.user);
         showAlert(data.message || 'Login successful! Redirecting...', 'success', alertBox);
 
@@ -212,6 +251,7 @@ const CollegeHubAuth = (function () {
       const data = await response.json();
 
       if (response.ok && data.status === 'success') {
+        clearSupabaseBrowserStorage();
         setUser(data.user);
         showAlert(data.message || 'Account created! Redirecting to Student Hub...', 'success', alertBox);
 
@@ -479,6 +519,16 @@ const CollegeHubAuth = (function () {
 
     if (mode) switchAuthModalTab(mode);
 
+    const identifierInput = document.getElementById('modal-login-identifier');
+    if (identifierInput && activeReminderEmail && !identifierInput.value.trim()) {
+      identifierInput.value = activeReminderEmail;
+    }
+    const alertBox = document.getElementById('modal-auth-alert');
+    if (alertBox && activeReminderNotice) {
+      alertBox.className = 'p-3 rounded-xl bg-secondary-container text-on-secondary-container text-xs font-semibold border border-secondary/20 flex items-center gap-2 mb-4';
+      alertBox.innerHTML = `<span class="material-symbols-outlined text-base shrink-0">mark_email_read</span><span>${escapeHtml(activeReminderNotice)}</span>`;
+    }
+
     modal.classList.remove('opacity-0', 'pointer-events-none');
     modal.classList.add('opacity-100', 'pointer-events-auto');
     card.classList.remove('scale-95');
@@ -723,6 +773,9 @@ const CollegeHubAuth = (function () {
     const wrapper = document.createElement('section');
     wrapper.id = 'collegehub-guest-gate';
     wrapper.className = 'max-w-2xl mx-auto my-12 px-4 sm:px-6';
+    const noticeBanner = activeReminderNotice
+      ? `<div class="mb-5 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-200 text-xs font-semibold leading-relaxed flex items-start gap-2 text-left"><span class="material-symbols-outlined text-base shrink-0 mt-0.5">mark_email_read</span><span>${escapeHtml(activeReminderNotice)}</span></div>`
+      : '';
     wrapper.innerHTML = `
       <div class="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-6 sm:p-8 text-center">
         <div class="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400">
@@ -738,6 +791,7 @@ const CollegeHubAuth = (function () {
         <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed mb-6">
           Student dossier details, saved chats, and account settings are private. Sign in to view your account, or continue as a Guest to use public tools.
         </p>
+        ${noticeBanner}
         <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
           <button type="button" data-guest-signin class="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold px-5 py-2.5 text-sm transition-colors shadow-sm">
             <span class="material-symbols-outlined text-lg">login</span>
@@ -782,7 +836,10 @@ const CollegeHubAuth = (function () {
     }
     document.documentElement.classList.add('guest-gated');
     mains.forEach(m => m.classList.add('hidden'));
-    if (!existingGate) {
+    if (existingGate && activeReminderNotice) {
+      existingGate.remove();
+    }
+    if (!document.getElementById('collegehub-guest-gate')) {
       const gate = createGuestGateCard();
       const header = document.querySelector('header');
       if (header && header.parentNode) {
@@ -825,12 +882,14 @@ const CollegeHubAuth = (function () {
 
     // Standard redirect to Google OAuth login flow (accounts.google.com)
     const role = window.activeRole || getModalRole() || 'student';
+    const loginHint = activeReminderEmail || '';
     try { sessionStorage.setItem('collegehub_oauth_role', role); } catch (e) {}
     if (window.CollegeHubSupabaseAuth && typeof window.CollegeHubSupabaseAuth.signInWithGoogle === 'function') {
-      window.CollegeHubSupabaseAuth.signInWithGoogle(role);
+      window.CollegeHubSupabaseAuth.signInWithGoogle(role, loginHint);
       return;
     }
-    window.location.href = `/api/auth/google/login?role=${encodeURIComponent(role)}`;
+    const hintParam = loginHint ? `&login_hint=${encodeURIComponent(loginHint)}` : '';
+    window.location.href = `/api/auth/google/login?role=${encodeURIComponent(role)}${hintParam}`;
   }
 
   function openGoogleChooserModal() {
@@ -1049,7 +1108,26 @@ const CollegeHubAuth = (function () {
       localStorage.removeItem('collegehub_user');
       localStorage.removeItem('collegehub_logged_in');
     } catch (_) {}
+    clearSupabaseBrowserStorage();
     updateDOM();
+  }
+
+  function showReminderNoticeBanner(message) {
+    if (!message || isProtectedPath()) return;
+    let bar = document.getElementById('collegehub-reminder-notice');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'collegehub-reminder-notice';
+      bar.className = 'fixed bottom-5 right-5 z-[95] max-w-sm rounded-2xl bg-surface-container-lowest dark:bg-slate-900 border border-secondary/40 shadow-xl p-4 text-xs text-primary dark:text-white flex items-start gap-2.5';
+      document.body.appendChild(bar);
+    }
+    bar.innerHTML = `<span class="material-symbols-outlined text-secondary text-lg shrink-0 mt-0.5">mark_email_read</span><div class="flex-1 space-y-1.5"><div class="font-bold">Email Reminder Account Check</div><div class="text-on-surface-variant dark:text-slate-300 leading-relaxed ch-rem-msg"></div><div class="flex items-center gap-3 pt-1"><button type="button" class="font-bold text-secondary hover:underline ch-rem-signin">Sign In</button><button type="button" class="text-on-surface-variant hover:underline ch-rem-dismiss">Dismiss</button></div></div>`;
+    bar.querySelector('.ch-rem-msg').textContent = message;
+    bar.querySelector('.ch-rem-signin').addEventListener('click', () => {
+      bar.remove();
+      openAuthModal('login');
+    });
+    bar.querySelector('.ch-rem-dismiss').addEventListener('click', () => bar.remove());
   }
 
   async function fetchProfile() {
@@ -1072,11 +1150,42 @@ const CollegeHubAuth = (function () {
     return getUser();
   }
 
-  async function syncServerAuthState() {
+  async function syncServerAuthState(notifEmail, notifSig) {
     try {
-      const resp = await fetch('/api/auth/me', { credentials: 'same-origin' });
+      let url = '/api/auth/me';
+      if (notifEmail && notifSig) {
+        url += `?notif_email=${encodeURIComponent(notifEmail)}&notif_sig=${encodeURIComponent(notifSig)}`;
+      }
+      const resp = await fetch(url, { credentials: 'same-origin' });
       if (!resp.ok) return;
       const data = await resp.json();
+      const verifiedEmail = (data.reminder_email || '').trim().toLowerCase();
+      if (verifiedEmail) {
+        window.__collegehubReminderEmail = verifiedEmail;
+        activeReminderEmail = verifiedEmail;
+        stripReminderParamsFromUrl();
+        const prevUser = getUser();
+        const prevEmail = (prevUser && prevUser.email || '').trim().toLowerCase();
+        if (data.logged_in && data.user) {
+          setUser(data.user);
+          updateDOM();
+          await fetchProfile();
+          return;
+        }
+        if (isLoggedIn() || (prevEmail && prevEmail !== verifiedEmail)) {
+          activeReminderNotice = `This reminder link belongs to ${verifiedEmail}. Signed out of the previous account (${prevEmail || 'browser session'}) — please sign in as ${verifiedEmail} to continue.`;
+          clearLocalAuthCache();
+        } else {
+          activeReminderNotice = `Opened from email reminder for ${verifiedEmail}. Please sign in with this email to continue.`;
+          updateDOM();
+        }
+        if (isProtectedPath()) {
+          openAuthModal('login');
+        } else if (prevEmail && prevEmail !== verifiedEmail) {
+          showReminderNoticeBanner(activeReminderNotice);
+        }
+        return;
+      }
       if (data.logged_in && data.user) {
         setUser(data.user);
         updateDOM();
@@ -1098,11 +1207,25 @@ const CollegeHubAuth = (function () {
       return;
     }
 
-    updateDOM();
-    if (isLoggedIn()) {
-      fetchProfile();
+    const params = new URLSearchParams(window.location.search);
+    const notifEmail = (params.get('notif_email') || '').trim().toLowerCase();
+    const notifSig = (params.get('notif_sig') || '').trim();
+
+    if (notifEmail && notifSig) {
+      const cached = getUser();
+      const cachedEmail = (cached && cached.email || '').trim().toLowerCase();
+      if (cachedEmail && cachedEmail !== notifEmail) {
+        clearSupabaseBrowserStorage();
+      }
+      updateDOM();
+      syncServerAuthState(notifEmail, notifSig);
     } else {
-      syncServerAuthState();
+      updateDOM();
+      if (isLoggedIn()) {
+        fetchProfile();
+      } else {
+        syncServerAuthState();
+      }
     }
     injectAuthModal();
     injectForgotPasswordModal();

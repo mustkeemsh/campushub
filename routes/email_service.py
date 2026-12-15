@@ -1,10 +1,70 @@
+import hashlib
+import hmac
 import html
 import os
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit, urlunsplit, parse_qsl, urlencode
 from config import Config
+
+
+def _reminder_signing_key():
+    """Return HMAC key used to bind reminder links to their target recipient email."""
+    secret = os.getenv('SECRET_KEY') or Config.SECRET_KEY or 'collegehub-super-secret-key-2025'
+    return str(secret).encode('utf-8')
+
+
+def sign_reminder_email(email):
+    """Return compact HMAC-SHA256 digest binding a portal reminder URL to recipient email."""
+    clean_email = (email or '').strip().lower()
+    if not clean_email or '@' not in clean_email:
+        return ''
+    return hmac.new(
+        _reminder_signing_key(),
+        f"reminder:{clean_email}".encode('utf-8'),
+        hashlib.sha256,
+    ).hexdigest()[:24]
+
+
+def verify_reminder_email(email, sig):
+    """Verify recipient email and HMAC signature from an email reminder link."""
+    clean_email = (email or '').strip().lower()
+    clean_sig = (sig or '').strip().lower()
+    if not clean_email or '@' not in clean_email or not clean_sig:
+        return False
+    expected = sign_reminder_email(clean_email)
+    return bool(expected and hmac.compare_digest(clean_sig, expected))
+
+
+def build_reminder_portal_url(base_url, action_url, recipient_email=""):
+    """Build a portal link carrying a signed recipient hint so mismatched sessions are safely cleared."""
+    base = (base_url or "https://campushub-seven-rho.vercel.app").rstrip("/")
+    raw = (action_url or "/").strip()
+    if raw.startswith("http://") or raw.startswith("https://"):
+        target = raw
+    elif base:
+        target = f"{base}{raw if raw.startswith('/') else '/' + raw}"
+    else:
+        target = raw if raw.startswith('/') else '/' + raw
+
+    clean_email = (recipient_email or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        return target
+
+    parts = urlsplit(target)
+    base_parts = urlsplit(base) if base else None
+    if parts.netloc and base_parts and base_parts.netloc and parts.netloc.lower() != base_parts.netloc.lower():
+        return target
+
+    query_items = [
+        (k, v)
+        for (k, v) in parse_qsl(parts.query, keep_blank_values=True)
+        if k not in ('notif_email', 'notif_sig')
+    ]
+    query_items.append(('notif_email', clean_email))
+    query_items.append(('notif_sig', sign_reminder_email(clean_email)))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query_items), parts.fragment))
 
 
 def _env_bool(env_key, default_val):
@@ -93,7 +153,7 @@ def _wrap_branded_email(header_subtitle, title, body_html, recipient_email="", b
     """Wrap email body in consistent CollegeHub HTML shell with unsubscribe link."""
     base = (base_url or "https://campushub-seven-rho.vercel.app").rstrip("/")
     unsub_link = f"{base}/api/notifications/unsubscribe?email={quote(recipient_email)}" if recipient_email else f"{base}/settings#notificationsAlerts"
-    manage_link = f"{base}/settings#notificationsAlerts"
+    manage_link = build_reminder_portal_url(base, "/settings#notificationsAlerts", recipient_email)
 
     return f"""<!DOCTYPE html>
 <html>
@@ -217,7 +277,8 @@ def build_update_notification_email(recipient_name, recipient_email, title, cate
     name = (recipient_name or "Student").strip()
     cat_label = (category or "admissions").replace("_", " ").title()
     base = (base_url or "https://campushub-seven-rho.vercel.app").rstrip("/")
-    full_action = action_url if action_url.startswith("http") else f"{base}{action_url if action_url.startswith('/') else '/' + action_url}"
+    full_action = build_reminder_portal_url(base, action_url, recipient_email)
+    manage_link = build_reminder_portal_url(base, "/settings#notificationsAlerts", recipient_email)
 
     subject = f"[CollegeHub Update] {title}"
     text_content = f"""Hello {name},
@@ -229,7 +290,7 @@ Latest CollegeHub Admissions Update ({cat_label}):
 
 View details on CollegeHub: {full_action}
 
-Manage your email preferences: {base}/settings#notificationsAlerts
+Manage your email preferences: {manage_link}
 """
     body_html = f"""
       <div style="display:inline-block;padding:4px 10px;border-radius:999px;background:#ccfbf1;color:#0f766e;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:14px;">
@@ -256,7 +317,8 @@ def build_deadline_reminder_email(recipient_name, recipient_email, title, due_da
     name = (recipient_name or "Student").strip()
     cat_label = (category or "deadline").replace("_", " ").title()
     base = (base_url or "https://campushub-seven-rho.vercel.app").rstrip("/")
-    full_action = action_url if action_url.startswith("http") else f"{base}{action_url if action_url.startswith('/') else '/' + action_url}"
+    full_action = build_reminder_portal_url(base, action_url, recipient_email)
+    manage_link = build_reminder_portal_url(base, "/settings#notificationsAlerts", recipient_email)
 
     if days_remaining <= 0:
         urgency_label = "Due Today"
@@ -277,7 +339,7 @@ Category: {cat_label}
 
 Take action on CollegeHub: {full_action}
 
-Manage your email reminders: {base}/settings#notificationsAlerts
+Manage your email reminders: {manage_link}
 """
     body_html = f"""
       <div style="display:inline-block;padding:4px 10px;border-radius:999px;background:#fef3c7;color:#b45309;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:14px;">
@@ -321,6 +383,8 @@ def build_test_notification_email(recipient_name, recipient_email, prefs, upcomi
         dates_html_items.append("<li>No upcoming deadlines scheduled yet.</li>")
 
     lead_days = prefs.get('reminder_days_before', 3)
+    hub_link = build_reminder_portal_url(base, "/profile", recipient_email)
+    manage_link = build_reminder_portal_url(base, "/settings#notificationsAlerts", recipient_email)
     subject = "CollegeHub Email Notifications & Important Date Reminders Enabled"
     text_content = f"""Hello {name},
 
@@ -335,7 +399,7 @@ Active Preferences:
 Upcoming Important Dates:
 {chr(10).join(dates_lines)}
 
-Manage your preferences anytime: {base}/settings#notificationsAlerts
+Manage your preferences anytime: {manage_link}
 """
     body_html = f"""
       <div style="display:inline-block;padding:4px 10px;border-radius:999px;background:#dcfce7;color:#15803d;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:14px;">
@@ -350,7 +414,7 @@ Manage your preferences anytime: {base}/settings#notificationsAlerts
         </ul>
       </div>
       <div style="margin-top:20px;">
-        <a href="{base}/profile" class="cta">Open Student Hub &rarr;</a>
+        <a href="{html.escape(hub_link)}" class="cta">Open Student Hub &rarr;</a>
       </div>
     """
     html_content = _wrap_branded_email(

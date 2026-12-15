@@ -19,6 +19,35 @@
 
   let supabaseClient = null;
   let isSupabaseReady = false;
+  let activeSignInEmail = '';
+
+  function clearStoredSupabaseTokens() {
+    try {
+      localStorage.removeItem('collegehub-supabase-auth');
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k === 'collegehub-supabase-auth' || /^sb-.*-auth-token/i.test(k))) {
+          toRemove.push(k);
+        }
+      }
+      toRemove.forEach((k) => localStorage.removeItem(k));
+    } catch (_) {}
+  }
+
+  async function signOut() {
+    clearStoredSupabaseTokens();
+    if (supabaseClient && supabaseClient.auth && typeof supabaseClient.auth.signOut === 'function') {
+      try {
+        await supabaseClient.auth.signOut({ scope: 'local' });
+      } catch (_) {
+        try {
+          await supabaseClient.auth.signOut();
+        } catch (__) {}
+      }
+      clearStoredSupabaseTokens();
+    }
+  }
 
   // Rate limiting / cooldown state
   const RATE_LIMITS = {
@@ -46,13 +75,29 @@
 
         // Listen for Auth changes (OAuth return, email confirmation link, recovery)
         supabaseClient.auth.onAuthStateChange(async (event, session) => {
-          if (event === 'SIGNED_IN' && session?.user) {
-            await syncServerSession(session.user);
-          } else if (event === 'PASSWORD_RECOVERY') {
+          const path = (window.location.pathname || '').toLowerCase();
+          const hash = window.location.hash || '';
+          if (event === 'PASSWORD_RECOVERY' || path.includes('reset-password') || hash.includes('type=recovery')) {
             // User arrived via Supabase password recovery email link
-            if (typeof window.onSupabasePasswordRecovery === 'function') {
+            if (event === 'PASSWORD_RECOVERY' && typeof window.onSupabasePasswordRecovery === 'function') {
               window.onSupabasePasswordRecovery(session);
             }
+            return;
+          }
+          if (event === 'SIGNED_IN' && session?.user) {
+            const sbEmail = (session.user.email || '').trim().toLowerCase();
+            let cachedEmail = '';
+            let cachedLoggedIn = false;
+            try {
+              cachedLoggedIn = localStorage.getItem('collegehub_logged_in') === 'true';
+              const cached = JSON.parse(localStorage.getItem('collegehub_user') || 'null');
+              cachedEmail = (cached && cached.email || '').trim().toLowerCase();
+            } catch (_) {}
+            // Never let a stale Supabase browser token overwrite a different explicitly signed-in user
+            if (cachedLoggedIn && cachedEmail && sbEmail && cachedEmail !== sbEmail && activeSignInEmail !== sbEmail) {
+              return;
+            }
+            await syncServerSession(session.user);
           }
         });
       } catch (err) {
@@ -297,8 +342,9 @@
    * Redirects user directly to Google's official sign-in screen via Supabase OAuth.
    * Never asks for or stores user's Google password.
    */
-  async function signInWithGoogle(role) {
+  async function signInWithGoogle(role, loginHint) {
     const chosenRole = (role === 'parent') ? 'parent' : 'student';
+    const cleanHint = (loginHint || '').trim();
     const callbackUrl = window.location.origin + '/api/auth/google/callback';
 
     try {
@@ -319,14 +365,16 @@
 
     if (supabaseClient && isSupabaseReady) {
       try {
+        const oauthQuery = {
+          access_type: 'offline',
+          prompt: 'select_account'
+        };
+        if (cleanHint) oauthQuery.login_hint = cleanHint;
         const { data, error } = await supabaseClient.auth.signInWithOAuth({
           provider: 'google',
           options: {
             redirectTo: callbackUrl,
-            queryParams: {
-              access_type: 'offline',
-              prompt: 'select_account'
-            }
+            queryParams: oauthQuery
           }
         });
 
@@ -350,7 +398,8 @@
     }
 
     // Direct fallback redirect through server OAuth endpoint
-    window.location.href = `/api/auth/google/login?role=${encodeURIComponent(chosenRole)}`;
+    const hintSuffix = cleanHint ? `&login_hint=${encodeURIComponent(cleanHint)}` : '';
+    window.location.href = `/api/auth/google/login?role=${encodeURIComponent(chosenRole)}${hintSuffix}`;
     return { status: 'redirecting' };
   }
 
@@ -363,6 +412,7 @@
     const cleanEmail = (email || '').trim().toLowerCase();
     const cleanPass = (password || '').trim();
     const chosenRole = role || 'student';
+    activeSignInEmail = cleanEmail;
 
     if (!cleanEmail || !cleanEmail.includes('@')) {
       return { status: 'error', message: 'Please enter a valid email address.' };
@@ -830,6 +880,8 @@
     signInWithGoogle: signInWithGoogle,
     signInWithEmail: signInWithEmail,
     signUpWithEmail: signUpWithEmail,
+    signOut: signOut,
+    clearStoredSupabaseTokens: clearStoredSupabaseTokens,
     sendPasswordResetLink: sendPasswordResetLink,
     sendPasswordRecovery: sendPasswordRecovery,
     verifyRecoveryCode: verifyRecoveryCode,
